@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Transaction state-machine reliability lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap">
+  <p class="eyebrow">Reliability lab · simulated data</p>
+  <h1>When payments fail in messy ways, one design loses money and one doesn't.</h1>
+  <p class="lede">Pick a failure, press replay, and watch each system handle the same events.</p>
+</header>
+<main id="main" class="wrap">
+  <fieldset class="picker" id="picker">
+    <legend>Choose a failure</legend>
+  </fieldset>
+
+  <section aria-labelledby="sum-h" id="summary">
+    <h2 id="sum-h" tabindex="-1"></h2>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section aria-labelledby="tl-h">
+    <div class="tl-head">
+      <h2 id="tl-h">Timeline</h2>
+      <div class="actions">
+        <button type="button" id="replay" class="primary">Replay</button>
+        <button type="button" id="showall">Show all steps</button>
+      </div>
+    </div>
+    <p id="status" class="muted" role="status"></p>
+    <div class="cols" id="cols"></div>
+  </section>
+
+  <section aria-label="Method">
+    <details id="how"><summary>How the guarded version stays correct</summary><div id="how-body"></div></details>
+    <details id="inv"><summary>Invariants checked on every run</summary><div id="inv-body"></div></details>
+    <details id="seed"><summary>Try a seeded bad day</summary>
+      <p class="muted">Same story, different delivery order, duplicates and lost confirmations. The same seed always gives the same day.</p>
+      <div class="seedrow">
+        <label for="seed-n">Seed</label>
+        <input id="seed-n" type="number" min="1" max="999999" value="7" inputmode="numeric">
+        <button type="button" id="seed-go">Run seed</button>
+        <button type="button" id="seed-reset">Back to the scripted story</button>
+      </div>
+      <p id="seed-out" class="muted" role="status"></p>
+    </details>
+    <details id="raw"><summary>Raw events</summary><pre id="raw-body" tabindex="0"></pre></details>
+  </section>
+</main>
+<footer class="wrap muted">All data here is simulated. Nothing leaves your browser: no network calls, no model calls.</footer>
+<script src="app.js"></script>
+</body>
+</html>

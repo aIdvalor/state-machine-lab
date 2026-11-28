@@ -1,0 +1,694 @@
+"use strict";
+(() => {
+  // src/scenarios.ts
+  var A = (id, at, ev) => ({ at, ev: { id, ...ev } });
+  var base = (cap = 1e4, auth = 1e4) => [
+    A("e1", 1, { type: "authorized", amount: auth }),
+    A("e2", 2, { type: "captured", amount: cap })
+  ];
+  var ok = { lostAcks: 0, settled: "normal" };
+  var SCENARIOS = [
+    {
+      id: "duplicate-webhook",
+      title: "Duplicate webhooks",
+      blurb: "The payment provider delivers the same webhooks twice, and a support tool retries the refund.",
+      faults: ok,
+      arrivals: [
+        ...base(),
+        A("e2", 3, { type: "captured", amount: 1e4 }),
+        A("e3", 5, { type: "refund_requested", key: "r1", amount: 4200 }),
+        A("e3", 6, { type: "refund_requested", key: "r1", amount: 4200 }),
+        A("e3b", 7, { type: "refund_requested", key: "r1", amount: 4200 })
+      ]
+    },
+    {
+      id: "out-of-order",
+      title: "Events out of order",
+      blurb: "The capture webhook overtakes the authorization, so the order sees events in the wrong order.",
+      faults: ok,
+      arrivals: [
+        A("e2", 1, { type: "captured", amount: 1e4 }),
+        A("e1", 2, { type: "authorized", amount: 1e4 }),
+        A("e3", 6, { type: "refund_requested", key: "r1", amount: 4200 })
+      ]
+    },
+    {
+      id: "timeout-retry",
+      title: "Timeout, then retry",
+      blurb: "The refund goes through but the confirmation is lost, so the system retries.",
+      faults: { lostAcks: 1, settled: "normal" },
+      arrivals: [...base(), A("e3", 5, { type: "refund_requested", key: "r1", amount: 4200 })]
+    },
+    {
+      id: "lost-webhook",
+      title: "Settlement webhook never arrives",
+      blurb: "The refund succeeds at the provider, but the 'refund settled' message is never delivered.",
+      faults: { lostAcks: 0, settled: "dropped" },
+      arrivals: [...base(), A("e3", 5, { type: "refund_requested", key: "r1", amount: 4200 })]
+    },
+    {
+      id: "partial-capture",
+      title: "Partial capture, full refund",
+      blurb: "Only $60 of a $100 authorization was captured, but the customer is refunded the $100 order total.",
+      faults: ok,
+      arrivals: [...base(6e3, 1e4), A("e3", 5, { type: "refund_requested", key: "r1", amount: 1e4 })]
+    },
+    {
+      id: "refund-vs-chargeback",
+      title: "Refund races a chargeback",
+      blurb: "The customer is refunded in full, then also disputes the charge with their bank and wins.",
+      faults: ok,
+      arrivals: [
+        ...base(),
+        A("e3", 5, { type: "refund_requested", key: "r1", amount: 1e4 }),
+        A("e4", 9, { type: "chargeback_opened", amount: 1e4 }),
+        A("e5", 13, { type: "chargeback_lost" })
+      ]
+    },
+    {
+      id: "stale-after-terminal",
+      title: "Stale webhook after refund",
+      blurb: "A delayed copy of the old 'captured' webhook arrives after the order was fully refunded.",
+      faults: ok,
+      arrivals: [
+        ...base(),
+        A("e3", 4, { type: "refund_requested", key: "r1", amount: 1e4 }),
+        A("e2", 12, { type: "captured", amount: 1e4 }),
+        A("e6", 14, { type: "refund_requested", key: "r2", amount: 1e4 })
+      ]
+    },
+    {
+      id: "two-agents",
+      title: "Two agents, one order",
+      blurb: "Two support agents refund the same $100 order at the same moment, $70 each.",
+      faults: ok,
+      arrivals: [
+        ...base(),
+        A("e3", 5, { type: "refund_requested", key: "r1", amount: 7e3 }),
+        A("e4", 5, { type: "refund_requested", key: "r2", amount: 7e3 })
+      ]
+    }
+  ];
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = a + 1831565813 >>> 0;
+      let t = a;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function perturb(sc, seed) {
+    const r = rng(seed);
+    const int = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
+    const arrivals = [];
+    for (const a of sc.arrivals) {
+      arrivals.push({ at: Math.max(1, a.at + int(-3, 3)), ev: a.ev });
+      if (r() < 0.25) arrivals.push({ at: Math.max(1, a.at + int(1, 5)), ev: a.ev });
+      if (a.ev.type === "refund_requested" && r() < 0.2)
+        arrivals.push({ at: a.at + int(1, 6), ev: { ...a.ev, id: `${a.ev.id}-retry` } });
+    }
+    const settled = ["normal", "duplicate", "dropped"][int(0, 2)];
+    return { ...sc, arrivals, faults: { lostAcks: int(0, 2), settled } };
+  }
+
+  // src/core.ts
+  var TERMINAL = ["refunded", "charged_back", "voided", "failed"];
+  var isTerminal = (s) => TERMINAL.includes(s);
+  var newOrder = (id) => ({
+    id,
+    state: "created",
+    authorized: 0,
+    captured: 0,
+    refunded: 0,
+    pending: null,
+    disputeAmount: 0,
+    disputeCovered: 0,
+    seen: [],
+    keys: [],
+    parked: []
+  });
+  var usd = (c) => `$${c % 100 === 0 ? c / 100 : (c / 100).toFixed(2)}`;
+  function describe(e) {
+    switch (e.type) {
+      case "authorized":
+        return `Authorized ${usd(e.amount)}`;
+      case "auth_declined":
+        return "Card declined";
+      case "captured":
+        return `Captured ${usd(e.amount)}`;
+      case "void_requested":
+        return "Void requested";
+      case "refund_requested":
+        return `Refund requested ${usd(e.amount)} (key ${e.key})`;
+      case "refund_settled":
+        return `Refund settled ${usd(e.amount)} (key ${e.key})`;
+      case "chargeback_opened":
+        return `Chargeback opened ${usd(e.amount)}`;
+      case "chargeback_won":
+        return "Chargeback won";
+      case "chargeback_lost":
+        return "Chargeback lost";
+    }
+  }
+  var apply = { kind: "apply" };
+  var stale = (o) => isTerminal(o.state) ? { kind: "reject", code: "terminal", text: `Order is already ${o.state}; a finished order never moves again` } : { kind: "reject", code: "stale", text: `Too late: order is already ${o.state}` };
+  function decide(o, e) {
+    if (o.seen.includes(e.id) || o.parked.some((p) => p.id === e.id))
+      return { kind: "duplicate", code: "dedupe-event", text: "Already processed this event id; ignored" };
+    const s = o.state;
+    switch (e.type) {
+      case "authorized":
+      case "auth_declined":
+        return s === "created" ? apply : stale(o);
+      case "captured":
+        if (s === "created") return { kind: "park", code: "parked", text: "Arrived before the authorization; held until it is ready" };
+        if (s !== "authorized") return stale(o);
+        if (e.amount > o.authorized) return { kind: "reject", code: "capture-exceeds-auth", text: `Capture ${usd(e.amount)} exceeds authorization ${usd(o.authorized)}` };
+        return apply;
+      case "void_requested":
+        if (s === "created") return { kind: "park", code: "parked", text: "Arrived before the authorization; held until it is ready" };
+        return s === "authorized" ? apply : stale(o);
+      case "refund_requested": {
+        if (o.keys.includes(e.key)) return { kind: "duplicate", code: "dedupe-key", text: `Idempotency key ${e.key} already used; no second refund` };
+        if (e.amount <= 0) return { kind: "reject", code: "bad-amount", text: "Refund amount must be positive" };
+        if (s === "created" || s === "authorized") return { kind: "park", code: "parked", text: "Nothing captured yet; held until the capture lands" };
+        if (s === "disputed") return { kind: "reject", code: "dispute-open", text: "A chargeback is open; refunds are blocked so money isn't paid out twice" };
+        if (isTerminal(s)) return stale(o);
+        if (o.pending) return { kind: "reject", code: "refund-in-flight", text: `Refund ${o.pending.key} is still in flight; one at a time` };
+        const refundable = o.captured - o.refunded;
+        if (e.amount > refundable) return { kind: "reject", code: "refund-exceeds-captured", text: `Refund ${usd(e.amount)} exceeds what is left to refund (${usd(refundable)})` };
+        return apply;
+      }
+      case "refund_settled":
+        if (o.pending && o.pending.key === e.key) return apply;
+        if (o.keys.includes(e.key)) return { kind: "duplicate", code: "dedupe-key", text: `Refund ${e.key} is already recorded; ignored` };
+        return { kind: "reject", code: "unknown-refund", text: `No refund with key ${e.key} was ever requested` };
+      case "chargeback_opened":
+        if (s === "captured" || s === "partially_refunded" || s === "refunded") return apply;
+        if (s === "created" || s === "authorized") return { kind: "park", code: "parked", text: "Nothing captured yet; held until the capture lands" };
+        if (s === "disputed") return { kind: "duplicate", code: "dedupe-event", text: "A dispute is already open" };
+        return stale(o);
+      case "chargeback_won":
+      case "chargeback_lost":
+        if (s === "disputed" || s === "refunded" && o.disputeAmount > 0) return apply;
+        if (s === "created" || s === "authorized" || s === "captured" || s === "partially_refunded")
+          return { kind: "park", code: "parked", text: "Arrived before the dispute was opened; held until it is ready" };
+        return stale(o);
+    }
+  }
+  function applyGuarded(o, e, fx) {
+    const from = o.state;
+    switch (e.type) {
+      case "authorized":
+        o.state = "authorized";
+        o.authorized = e.amount;
+        break;
+      case "auth_declined":
+        o.state = "failed";
+        break;
+      case "captured":
+        o.state = "captured";
+        o.captured = e.amount;
+        fx.push({ kind: "receipt_email", id: `receipt:${o.id}` });
+        break;
+      case "void_requested":
+        o.state = "voided";
+        fx.push({ kind: "release_auth", id: `release:${o.id}` });
+        break;
+      case "refund_requested":
+        o.pending = { key: e.key, amount: e.amount };
+        o.keys.push(e.key);
+        fx.push({ kind: "refund", id: e.key, amount: e.amount });
+        break;
+      case "refund_settled":
+        o.refunded += o.pending.amount;
+        o.pending = null;
+        if (o.state === "captured" || o.state === "partially_refunded") o.state = o.refunded >= o.captured ? "refunded" : "partially_refunded";
+        break;
+      case "chargeback_opened": {
+        o.disputeAmount = e.amount;
+        o.disputeCovered = Math.min(e.amount, o.refunded + (o.pending?.amount ?? 0));
+        if (o.disputeCovered > 0) fx.push({ kind: "dispute_evidence", id: `evidence:${o.id}`, covered: o.disputeCovered });
+        if (o.state === "captured" || o.state === "partially_refunded") o.state = "disputed";
+        break;
+      }
+      case "chargeback_won":
+        if (o.state === "disputed") o.state = o.refunded >= o.captured ? "refunded" : o.refunded > 0 ? "partially_refunded" : "captured";
+        break;
+      case "chargeback_lost":
+        if (o.state === "disputed") o.state = "charged_back";
+        break;
+    }
+    return o.state === from ? `Books updated; state stays ${o.state}` : `Moved ${from} \u2192 ${o.state}`;
+  }
+  function handleGuarded(input, ev) {
+    const o = structuredClone(input);
+    const effects = [];
+    const notes = [];
+    const attempt = (e, released) => {
+      const d = decide(o, e);
+      if (d.kind === "park") {
+        if (!released) {
+          o.parked.push(e);
+          notes.push({ ev: e, verdict: "parked", code: d.code, text: d.text });
+        }
+        return "parked";
+      }
+      o.seen.push(e.id);
+      if (d.kind === "apply") {
+        const text = applyGuarded(o, e, effects);
+        notes.push({ ev: e, verdict: released ? "released" : "applied", code: released ? "released" : void 0, text: released ? `Released from hold. ${text}` : text });
+      } else notes.push({ ev: e, verdict: d.kind === "duplicate" ? "duplicate" : "rejected", code: d.code, text: d.text });
+      return "done";
+    };
+    attempt(ev, false);
+    for (let progress = true; progress; ) {
+      progress = false;
+      const queue = o.parked;
+      o.parked = [];
+      for (const p of queue) {
+        if (attempt(p, true) === "parked") o.parked.push(p);
+        else progress = true;
+      }
+    }
+    return { order: o, effects, notes };
+  }
+  function handleNaive(input, e) {
+    const o = structuredClone(input);
+    const effects = [];
+    const from = o.state;
+    let text = "";
+    let harm;
+    let next = o.state;
+    switch (e.type) {
+      case "authorized":
+        next = "authorized";
+        o.authorized = e.amount;
+        break;
+      case "auth_declined":
+        next = "failed";
+        break;
+      case "captured":
+        next = "captured";
+        o.captured = e.amount;
+        effects.push({ kind: "receipt_email", id: `receipt:${o.id}` });
+        break;
+      case "void_requested":
+        next = "voided";
+        effects.push({ kind: "release_auth", id: `release:${o.id}` });
+        break;
+      case "refund_requested":
+        if (o.state === "captured" || o.state === "partially_refunded" || o.state === "disputed") {
+          o.pending = { key: e.key, amount: e.amount };
+          effects.push({ kind: "refund", id: e.key, amount: e.amount });
+          text = "Refund sent to the payment provider";
+        } else {
+          text = `Error: cannot refund from state "${o.state}"; request dropped`;
+          harm = "Refund dropped: the customer is left waiting";
+        }
+        break;
+      case "refund_settled":
+        o.refunded += e.amount;
+        o.pending = null;
+        next = o.refunded >= o.captured ? "refunded" : "partially_refunded";
+        break;
+      case "chargeback_opened":
+        next = "disputed";
+        o.disputeAmount = e.amount;
+        break;
+      case "chargeback_won":
+        next = "captured";
+        break;
+      case "chargeback_lost":
+        next = "charged_back";
+        break;
+    }
+    if (isTerminal(from) && next !== from) harm = `A finished order (${from}) was overwritten to "${next}"`;
+    o.state = next;
+    if (!text) text = o.state === from ? "No state change" : `Moved ${from} \u2192 ${o.state}`;
+    o.seen.push(e.id);
+    return { order: o, effects, notes: [{ ev: e, verdict: "applied", text, harm }] };
+  }
+
+  // src/sim.ts
+  var MAX_ATTEMPTS = 6;
+  var capturedTruth = (sc) => {
+    const c = sc.arrivals.find((a) => a.ev.type === "captured")?.ev;
+    return c && c.type === "captured" ? c.amount : 0;
+  };
+  function run(sc, mode) {
+    const guarded = mode === "guarded";
+    const agenda = [];
+    let n = 0;
+    const push = (i) => agenda.push({ ...i, n: n++ });
+    for (const a of sc.arrivals) push({ tick: a.at, kind: "arrive", ev: a.ev });
+    const lastArrival = Math.max(...sc.arrivals.map((a) => a.at));
+    if (guarded) push({ tick: lastArrival + 20, kind: "reconcile" });
+    let order = newOrder("ord_1");
+    const timeline = [];
+    const rawEvents = [];
+    const guards = /* @__PURE__ */ new Set();
+    const execs = [];
+    const seenKeys = /* @__PURE__ */ new Set();
+    const callCount = /* @__PURE__ */ new Map();
+    const execCount = /* @__PURE__ */ new Map();
+    let evidenceCovered = 0;
+    let refundsPaid = 0;
+    const truth = capturedTruth(sc);
+    const outbox = [];
+    const transitions = [];
+    const log = (tick, actor, event, result, verdict2, code) => {
+      if (code) guards.add(code);
+      timeline.push({ tick, actor, event, result, verdict: verdict2, code, state: order.state });
+    };
+    const label = (e) => e.kind === "refund" ? `Refund ${usd(e.amount)} sent to provider (key ${e.id})` : e.kind === "receipt_email" ? "Receipt email sent" : e.kind === "dispute_evidence" ? `Dispute evidence sent: ${usd(e.covered)} already refunded` : "Authorization released";
+    function provider(e, key, tick) {
+      const calls = (callCount.get(e.id) ?? 0) + 1;
+      callCount.set(e.id, calls);
+      const ackLost = e.kind === "refund" && calls <= sc.faults.lostAcks;
+      if (key && seenKeys.has(key)) return { executed: false, ackLost, first: false };
+      if (key) seenKeys.add(key);
+      const count = (execCount.get(e.id) ?? 0) + 1;
+      execCount.set(e.id, count);
+      const amount = e.kind === "refund" ? e.amount : 0;
+      execs.push({ logicalId: e.id, kind: e.kind, amount, tick });
+      if (e.kind === "refund") refundsPaid += amount;
+      if (e.kind === "dispute_evidence") evidenceCovered = Math.max(evidenceCovered, e.covered);
+      if (e.kind === "refund" && sc.faults.settled !== "dropped") {
+        const ev = { id: `wh:${e.id}:${count}`, type: "refund_settled", key: e.id, amount };
+        push({ tick: tick + 2, kind: "arrive", ev });
+        if (sc.faults.settled === "duplicate") push({ tick: tick + 3, kind: "arrive", ev });
+      }
+      return { executed: true, ackLost, first: count === 1 };
+    }
+    function harmOf(e, tick) {
+      const c = execCount.get(e.id) ?? 0;
+      if (e.kind === "refund") {
+        if (c > 1) return `Second payout for the same request: ${usd(e.amount)} paid again`;
+        if (refundsPaid > truth) return `Paid out ${usd(refundsPaid)} but only ${usd(truth)} was ever captured`;
+      }
+      if (e.kind === "receipt_email" && c > 1) return "Customer got a duplicate receipt";
+      return null;
+    }
+    function callNaive(e, tick, attempt) {
+      const r = provider(e, null, tick);
+      const harm = r.executed ? harmOf(e, tick) : null;
+      const lost2 = r.ackLost ? "; confirmation lost (timeout)" : "";
+      log(tick, "provider", label(e), harm ?? `Executed${lost2}`, harm ? "harm" : "ok");
+      if (r.ackLost && attempt < 3) push({ tick: tick + 1, kind: "naive-call", effect: e, attempt: attempt + 1 });
+      if (e.kind === "refund" && sc.faults.settled === "dropped") log(tick, "provider", "Settlement webhook", "Never delivered", "info");
+    }
+    function dispatch(tick) {
+      for (const o of outbox) {
+        if (o.done || o.nextAt > tick) continue;
+        const r = provider(o.effect, o.effect.id, tick);
+        o.attempts++;
+        const retry = o.attempts > 1;
+        if (!r.executed) {
+          log(tick, "outbox", label(o.effect), "Provider recognised the idempotency key: no second payout", "guard", "provider-key");
+        } else {
+          const lost2 = r.ackLost ? "; confirmation lost (timeout), will retry with the same key" : "";
+          const code = r.ackLost ? "outbox-retry" : o.effect.kind === "dispute_evidence" ? "evidence" : void 0;
+          log(tick, "outbox", label(o.effect), `${retry ? "Retry executed" : "Executed"}${lost2}`, code ? "guard" : "ok", code);
+          if (o.effect.kind === "refund" && sc.faults.settled === "dropped" && r.first) log(tick, "provider", "Settlement webhook", "Never delivered", "info");
+        }
+        if (r.ackLost && o.attempts < MAX_ATTEMPTS) {
+          o.nextAt = tick + 2;
+          push({ tick: tick + 2, kind: "dispatch" });
+        } else o.done = true;
+      }
+    }
+    function feed(tick, ev, actor) {
+      const r = guarded ? handleGuarded(order, ev) : handleNaive(order, ev);
+      const prev = order.state;
+      order = r.order;
+      for (const note of r.notes) {
+        const v = note.harm ? "harm" : note.code ? "guard" : "ok";
+        log(tick, actor, describe(note.ev), note.harm ? `${note.text}. ${note.harm}` : note.text, v, note.code);
+      }
+      if (order.state !== prev) transitions.push({ from: prev, to: order.state, tick });
+      for (const e of r.effects) {
+        if (guarded) {
+          outbox.push({ effect: e, attempts: 0, nextAt: tick + 1, done: false });
+          push({ tick: tick + 1, kind: "dispatch" });
+        } else callNaive(e, tick, 1);
+      }
+    }
+    while (agenda.length) {
+      agenda.sort((a, b) => a.tick - b.tick || a.n - b.n);
+      const it = agenda.shift();
+      switch (it.kind) {
+        case "arrive": {
+          rawEvents.push({ tick: it.tick, ev: it.ev });
+          const actor = it.ev.type === "refund_requested" ? "app" : "webhook";
+          feed(it.tick, it.ev, actor);
+          break;
+        }
+        case "dispatch":
+          dispatch(it.tick);
+          break;
+        case "naive-call":
+          callNaive(it.effect, it.tick, it.attempt);
+          break;
+        case "reconcile": {
+          if (order.pending && seenKeys.has(order.pending.key)) {
+            const ev = { id: `recon:${order.pending.key}`, type: "refund_settled", key: order.pending.key, amount: order.pending.amount };
+            const before = timeline.length;
+            feed(it.tick, ev, "reconcile");
+            for (const t of timeline.slice(before)) {
+              t.actor = "reconcile";
+              t.code = "reconcile";
+              t.verdict = "guard";
+              t.event = "Reconciliation job compares books with provider ledger";
+              t.result = `Found refund ${ev.key} paid at the provider but never recorded; recorded it. ${t.result}`;
+            }
+            guards.add("reconcile");
+          } else if (order.pending) {
+            for (const o of outbox) if (!o.done) o.nextAt = it.tick;
+            push({ tick: it.tick, kind: "dispatch" });
+            log(it.tick, "reconcile", "Reconciliation job compares books with provider ledger", "Refund still unpaid; pushed it back through the outbox", "guard", "reconcile");
+          } else log(it.tick, "reconcile", "Reconciliation job compares books with provider ledger", "Books match the provider ledger", "info");
+          break;
+        }
+      }
+    }
+    const opened = sc.arrivals.find((a) => a.ev.type === "chargeback_opened")?.ev;
+    const lost = sc.arrivals.some((a) => a.ev.type === "chargeback_lost");
+    const chargebackLoss = opened && opened.type === "chargeback_opened" && lost ? opened.amount - Math.min(opened.amount, evidenceCovered) : 0;
+    if (opened && lost) {
+      const total = refundsPaid + chargebackLoss;
+      const bad = total > truth;
+      const finalTick = timeline.length ? timeline[timeline.length - 1].tick : 0;
+      const covered = evidenceCovered > 0 ? ` (evidence of ${usd(evidenceCovered)} already refunded was accepted)` : " (no evidence of the refund was sent)";
+      log(finalTick, "provider", "Card network settles the dispute", bad ? `Takes back ${usd(chargebackLoss)}${covered}. Total out ${usd(total)} on a ${usd(truth)} sale` : `Takes back ${usd(chargebackLoss)}${covered}. Total out ${usd(total)} on a ${usd(truth)} sale`, bad ? "harm" : "ok");
+    }
+    const violations = checkInvariants({ execs, truth, chargebackLoss, transitions, order });
+    const verdict = judge({ violations, order, execs, refundsPaid, truth, chargebackLoss, sc });
+    return { mode, scenarioId: sc.id, timeline, order, execs, capturedTruth: truth, refundsPaid, chargebackLoss, violations, verdict, guards: [...guards], rawEvents };
+  }
+  function checkInvariants(a) {
+    const v = [];
+    const refunds = a.execs.filter((e) => e.kind === "refund").reduce((s, e) => s + e.amount, 0);
+    if (refunds + a.chargebackLoss > a.truth)
+      v.push({ rule: "over-refund", detail: `${usd(refunds)} refunded + ${usd(a.chargebackLoss)} lost to chargeback > ${usd(a.truth)} captured` });
+    const per = /* @__PURE__ */ new Map();
+    for (const e of a.execs) per.set(e.logicalId, (per.get(e.logicalId) ?? 0) + 1);
+    for (const [id, c] of per) if (c > 1) v.push({ rule: "duplicate-effect", detail: `${id} executed ${c} times` });
+    for (const t of a.transitions)
+      if (TERMINAL.includes(t.from)) v.push({ rule: "terminal-moved", detail: `${t.from} \u2192 ${t.to} at t=${t.tick}` });
+    return v;
+  }
+  function judge(a) {
+    const { violations, order } = a;
+    let dupExtra = 0;
+    const seen = /* @__PURE__ */ new Set();
+    for (const e of a.execs) {
+      if (seen.has(e.logicalId)) dupExtra += e.amount;
+      seen.add(e.logicalId);
+    }
+    const over = Math.max(0, a.refundsPaid + a.chargebackLoss - a.truth);
+    const lost = Math.max(over, dupExtra);
+    if (lost > 0) return { kind: "overpaid", lostCents: lost, headline: `Paid out ${usd(lost)} too much` };
+    if (violations.some((x) => x.rule === "terminal-moved")) return { kind: "corrupt", lostCents: 0, headline: "A finished order was reopened" };
+    if (violations.some((x) => x.rule === "duplicate-effect")) return { kind: "duplicate", lostCents: 0, headline: "Sent the customer duplicates" };
+    const regressed = (order.state === "created" || order.state === "authorized") && a.truth > 0;
+    if (order.pending || order.parked.length > 0 || regressed)
+      return { kind: "stuck", lostCents: 0, headline: order.pending ? "Stuck: refund never confirmed" : "Stuck: order can't move forward" };
+    const paid = a.refundsPaid;
+    return { kind: "ok", lostCents: 0, headline: paid > 0 ? `Correct: ${usd(paid)} refunded once` : "Correct: no money moved wrongly" };
+  }
+  var runBoth = (sc) => ({ naive: run(sc, "naive"), guarded: run(sc, "guarded") });
+
+  // src/guards.ts
+  var GUARD_INFO = {
+    "dedupe-event": { name: "Event ledger", plain: "Every webhook has an id. If we have seen it, we ignore it." },
+    "dedupe-key": { name: "Idempotency key", plain: "A refund request carries a key. The same key never creates a second refund, even from a retry." },
+    "provider-key": { name: "Key at the payment provider", plain: "The same key is sent to the provider, so a retry returns the first result instead of paying again." },
+    "outbox-retry": { name: "Outbox", plain: "The payout is written down together with the state change, then sent and retried until confirmed." },
+    "parked": { name: "Hold until ready", plain: "An event that arrives too early is held, not dropped." },
+    "released": { name: "Release held event", plain: "Once the missing step arrives, held events are applied in order." },
+    "refund-exceeds-captured": { name: "Refund cap", plain: "A refund can never exceed what was captured minus what was already refunded." },
+    "refund-in-flight": { name: "One refund at a time", plain: "A second refund waits until the first is confirmed." },
+    "dispute-open": { name: "Dispute lock", plain: "While a chargeback is open, refunds are blocked so the same money isn't paid twice." },
+    "terminal": { name: "Finished stays finished", plain: "Refunded, charged back, voided and failed orders never move again." },
+    "stale": { name: "Stale event check", plain: "An old event that no longer fits the order's step is ignored." },
+    "capture-exceeds-auth": { name: "Capture cap", plain: "You can't capture more than was authorized." },
+    "bad-amount": { name: "Amount check", plain: "Amounts must be positive." },
+    "unknown-refund": { name: "Unknown refund", plain: "A settlement for a refund we never asked for is ignored." },
+    "evidence": { name: "Dispute evidence", plain: "If a refund was already issued, that is sent to the card network so the dispute only takes the remainder." },
+    "reconcile": { name: "Reconciliation", plain: "A scheduled job compares our books with the provider's ledger and repairs any difference." }
+  };
+
+  // src/ui.ts
+  var $ = (id) => document.getElementById(id);
+  function el(tag, props = {}, kids = []) {
+    const n = document.createElement(tag);
+    if (props.class) n.className = props.class;
+    if (props.text !== void 0) n.textContent = props.text;
+    for (const [k, v] of Object.entries(props.attrs ?? {})) n.setAttribute(k, v);
+    for (const k of kids) n.append(k);
+    return n;
+  }
+  var current = SCENARIOS[0];
+  var shown = current;
+  var timer;
+  var results;
+  var TAG = { guard: "\u2713 Guard", harm: "\u2715 Problem", ok: "", info: "" };
+  function buildPicker() {
+    const box = el("div", { class: "opts" });
+    SCENARIOS.forEach((s, i) => {
+      const id = `sc-${s.id}`;
+      const input = el("input", { attrs: { type: "radio", name: "scenario", id, value: s.id } });
+      if (i === 0) input.checked = true;
+      input.addEventListener("change", () => {
+        current = s;
+        shown = s;
+        clearSeed();
+        render();
+      });
+      box.append(el("div", { class: "opt" }, [input, el("label", { text: s.title, attrs: { for: id } })]));
+    });
+    $("picker").append(box);
+  }
+  function card(r, title) {
+    const good = r.verdict.kind === "ok";
+    const c = el("article", { class: `card ${good ? "good" : "bad"}` });
+    c.append(el("h3", { text: title }));
+    c.append(el("p", { class: "verdict", text: `${good ? "\u2713" : "\u2715"} ${r.verdict.headline}` }));
+    const stateNote = r.order.pending ? `Still waiting on refund ${r.order.pending.key}.` : `Order ends as \u201C${r.order.state.replace("_", " ")}\u201D.`;
+    c.append(el("p", { class: "facts", text: `Customer was charged ${usd(r.capturedTruth)}. Money paid out: ${usd(r.refundsPaid + r.chargebackLoss)}. ${stateNote}` }));
+    return c;
+  }
+  function timelineCol(r, title) {
+    const col = el("div", { class: "col" });
+    col.append(el("h3", { text: title }));
+    const ol = el("ol", { class: "tl", attrs: { "aria-label": `${title} timeline` } });
+    r.timeline.forEach((t) => ol.append(item(t)));
+    col.append(ol);
+    return col;
+  }
+  function item(t) {
+    const li = el("li", { class: t.verdict, attrs: { "data-tick": String(t.tick) } });
+    li.append(el("span", { class: "t", text: `t=${t.tick} \xB7 ${t.actor} \xB7 state: ${t.state.replace("_", " ")}` }));
+    li.append(el("span", { class: "e", text: t.event }));
+    const r = el("span", { class: "r" });
+    if (TAG[t.verdict]) r.append(el("span", { class: "tag", text: TAG[t.verdict] }));
+    r.append(t.result);
+    li.append(r);
+    return li;
+  }
+  function render() {
+    stop();
+    results = runBoth(shown);
+    const h = $("sum-h");
+    h.textContent = shown.blurb;
+    const cards = $("cards");
+    cards.replaceChildren(card(results.naive, "Naive state machine"), card(results.guarded, "Guarded state machine"));
+    const cols = $("cols");
+    cols.replaceChildren(timelineCol(results.naive, "Naive"), timelineCol(results.guarded, "Guarded"));
+    $("status").textContent = "";
+    renderMethod();
+    $("raw-body").textContent = JSON.stringify({
+      scenario: shown.id,
+      faults: shown.faults,
+      arrivals: shown.arrivals,
+      naive: { providerExecutions: results.naive.execs, finalOrder: results.naive.order },
+      guarded: { providerExecutions: results.guarded.execs, finalOrder: results.guarded.order }
+    }, null, 2);
+  }
+  function renderMethod() {
+    const dl = el("dl");
+    const fired = results.guarded.guards;
+    if (!fired.length) dl.append(el("dd", { text: "No guard had to step in for this run." }));
+    for (const g of fired) {
+      dl.append(el("dt", { text: GUARD_INFO[g].name }), el("dd", { text: GUARD_INFO[g].plain }));
+    }
+    $("how-body").replaceChildren(el("p", { class: "muted", text: "Guards that fired in this run:" }), dl);
+    const grid = el("div", { class: "chk" });
+    grid.append(el("span", { class: "h", text: "Rule" }), el("span", { class: "h", text: "Naive" }), el("span", { class: "h", text: "Guarded" }));
+    const rules = [["over-refund", "Never pay out more than was captured"], ["duplicate-effect", "No duplicate side effects"], ["terminal-moved", "Finished orders stay finished"]];
+    for (const [rule, text] of rules) {
+      const n = results.naive.violations.filter((v) => v.rule === rule).length === 0, g = results.guarded.violations.filter((v) => v.rule === rule).length === 0;
+      grid.append(el("span", { text }), el("span", { text: n ? "\u2713 holds" : "\u2715 broken" }), el("span", { text: g ? "\u2713 holds" : "\u2715 broken" }));
+    }
+    $("inv-body").replaceChildren(grid);
+  }
+  function stop() {
+    if (timer !== void 0) {
+      window.clearInterval(timer);
+      timer = void 0;
+    }
+  }
+  function showAll() {
+    stop();
+    document.querySelectorAll("ol.tl li").forEach((li) => li.hidden = false);
+    $("status").textContent = "";
+  }
+  function replay() {
+    stop();
+    const lis = [...document.querySelectorAll("ol.tl li")];
+    const ticks = [...new Set(lis.map((li) => Number(li.dataset.tick)))].sort((a, b) => a - b);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const finish = () => {
+      stop();
+      $("status").textContent = `Replay finished. Naive: ${results.naive.verdict.headline}. Guarded: ${results.guarded.verdict.headline}.`;
+    };
+    if (reduce) {
+      showAll();
+      finish();
+      return;
+    }
+    lis.forEach((li) => li.hidden = true);
+    $("status").textContent = "Replaying\u2026";
+    let i = 0;
+    const step = () => {
+      if (i >= ticks.length) return finish();
+      const t = ticks[i++];
+      lis.filter((li) => Number(li.dataset.tick) === t).forEach((li) => li.hidden = false);
+    };
+    step();
+    timer = window.setInterval(step, 700);
+  }
+  function clearSeed() {
+    $("seed-out").textContent = "";
+  }
+  function runSeed() {
+    const n = Math.max(1, Math.min(999999, Math.floor(Number($("seed-n").value) || 1)));
+    shown = perturb(current, n);
+    render();
+    const g = results.guarded, nv = results.naive;
+    $("seed-out").textContent = `Seed ${n}: guarded broke ${g.violations.length} rules; naive broke ${nv.violations.length}. Guarded: ${g.verdict.headline}. Naive: ${nv.verdict.headline}.`;
+  }
+  buildPicker();
+  $("replay").addEventListener("click", replay);
+  $("showall").addEventListener("click", showAll);
+  $("seed-go").addEventListener("click", runSeed);
+  $("seed-reset").addEventListener("click", () => {
+    shown = current;
+    clearSeed();
+    render();
+  });
+  render();
+})();

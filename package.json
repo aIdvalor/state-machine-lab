@@ -1,0 +1,21 @@
+{
+  "name": "state-machine-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "build": "node scripts/build.mjs",
+    "e2e": "node e2e/page.e2e.mjs",
+    "scan": "gitleaks detect --no-banner --redact -v"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "axe-core": "^4.14.1",
+    "esbuild": "^0.25.0",
+    "playwright-core": "1.56.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}
