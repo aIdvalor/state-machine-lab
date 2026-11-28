@@ -21,7 +21,27 @@
     <select id="sc-select" class="pick-select"></select>
   </fieldset>
 
-  <fieldset class="breaker">
+
+  <section aria-labelledby="cmp-h" id="composer" hidden>
+    <h2 id="cmp-h">Build your own failure story</h2>
+    <p class="muted" id="cmp-hint">A $100 payment always happens first. Add 3 to 6 things that go wrong, in order.</p>
+    <div id="palette" role="group" aria-label="Things that can go wrong" aria-describedby="cmp-hint"></div>
+    <h3 class="seq-h" id="seq-h">Your story</h3>
+    <ol id="seq" aria-labelledby="seq-h"></ol>
+    <p id="seq-empty" class="muted">Nothing added yet.</p>
+    <div class="actions">
+      <button type="button" id="cmp-run" class="primary" disabled>Run my story</button>
+      <button type="button" id="cmp-edit" class="primary" hidden>Edit story</button>
+      <button type="button" id="cmp-clear">Clear</button>
+      <button type="button" id="cmp-copy" disabled>Copy link</button>
+    </div>
+    <p id="cmp-status" class="muted" role="status"></p>
+  </section>
+
+  <section aria-labelledby="sum-h" id="summary">
+    <h2 id="sum-h" tabindex="-1"></h2>
+    <div class="cards" id="cards"></div>
+  <fieldset class="breaker" id="breaker">
     <legend>Break a guard</legend>
     <p class="muted" id="break-hint">Turn one protection off, then replay, to see which story fails and by how much.</p>
     <label class="visually-hidden" for="break-sel">Which guard to switch off</label>
@@ -29,13 +49,9 @@
     <p id="break-out" role="status"></p>
     <button type="button" id="break-go" hidden>Open that story</button>
   </fieldset>
-
-  <section aria-labelledby="sum-h" id="summary">
-    <h2 id="sum-h" tabindex="-1"></h2>
-    <div class="cards" id="cards"></div>
   </section>
 
-  <section aria-labelledby="tl-h">
+  <section aria-labelledby="tl-h" id="timeline">
     <div class="tl-head">
       <h2 id="tl-h">Timeline</h2>
       <div class="actions">
@@ -45,6 +61,8 @@
     </div>
     <p id="status" class="muted" role="status"></p>
     <div class="cols" id="cols"></div>
+    <p class="feedback"><a id="fb-link" href="https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml" target="_blank" rel="noopener noreferrer">Think this is wrong? Tell me.</a>
+      <span class="muted">Opens a public GitHub issue. The scenario name is prefilled and you can edit it before you submit. Nothing is sent from this page.</span></p>
   </section>
 
   <section aria-label="Method">

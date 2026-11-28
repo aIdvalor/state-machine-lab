@@ -200,7 +200,7 @@ export function handleGuarded(input: Order, ev: Ev, broken: BrokenGuard | null =
       if (!released) { o.parked.push(e); notes.push({ ev: e, verdict: "parked", code: d.code, text: d.text }); }
       return "parked";
     }
-    o.seen.push(e.id);
+    if (d.kind !== "duplicate") o.seen.push(e.id); // a duplicate of a *held* event must not mark it as done
     if (d.kind === "apply") {
       const text = applyGuarded(o, e, effects, broken);
       notes.push({ ev: e, verdict: released ? "released" : "applied", code: released ? "released" : undefined, text: released ? `Released from hold. ${text}` : text });

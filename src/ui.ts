@@ -2,6 +2,7 @@ import { SCENARIOS, perturb, type Scenario } from "./scenarios.ts";
 import { impact, runBoth, type Impact, type RunResult, type TimelineEntry } from "./sim.ts";
 import { usd, type BrokenGuard } from "./core.ts";
 import { BREAKABLES, GUARD_INFO } from "./guards.ts";
+import { MAX_STEPS, MIN_STEPS, PALETTE, compose, encodeStory, parseStory, validStory } from "./story.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: { class?: string; text?: string; attrs?: Record<string, string> } = {}, kids: (Node | string)[] = []) {
@@ -19,26 +20,34 @@ let broken: BrokenGuard | null = null;
 let timer: number | undefined;
 let results: { naive: RunResult; guarded: RunResult };
 let hits: Impact[] = [];
+let story: string[] = [];
+let custom = false;   // "Build your own" mode
+let ran = false;      // a custom story has been run
+const FB = "https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml";
+const CUSTOM_LABEL = "Build your own failure story";
 
 const TAG = { guard: "✓ Guard", harm: "✕ Problem", ok: "", info: "" } as const;
 const stateName = (s: string) => s.replaceAll("_", " ");
 const brokenName = () => BREAKABLES.find(b => b.id === broken)?.name ?? "a guard";
 
-function selectScenario(id: string, resetSeed = true) {
-  const s = SCENARIOS.find(x => x.id === id);
-  if (!s) return;
-  current = s;
-  if (resetSeed) { shown = s; clearSeed(); }
-  else shown = shown.id === s.id && shown !== s ? shown : s;
+function syncPickers(id: string) {
   const sel = $("sc-select") as HTMLSelectElement;
   if (sel.value !== id) sel.value = id;
   for (const r of document.querySelectorAll<HTMLInputElement>("input[name=scenario]")) r.checked = r.value === id;
-  render();
+}
+function clearHash() { if (location.hash) history.replaceState(null, "", location.pathname + location.search); }
+
+function selectScenario(id: string) {
+  if (id === "custom") { custom = true; syncPickers("custom"); ran = validStory(story) && !!parseStory(location.hash); if (ran) runStory(false); else { renderComposer(""); render(); } return; }
+  const s = SCENARIOS.find(x => x.id === id);
+  if (!s) return;
+  custom = false; ran = false; current = s; shown = s; clearSeed(); clearHash(); syncPickers(id); render();
 }
 
 function buildPicker() {
   const sel = $("sc-select") as HTMLSelectElement;
   for (const s of SCENARIOS) sel.append(el("option", { text: s.title, attrs: { value: s.id } }));
+  sel.append(el("option", { text: CUSTOM_LABEL, attrs: { value: "custom" } }));
   sel.value = current.id;
   sel.addEventListener("change", () => selectScenario(sel.value));
 
@@ -50,6 +59,10 @@ function buildPicker() {
     input.addEventListener("change", () => selectScenario(s.id));
     box.append(el("div", { class: "opt" }, [input, el("label", { text: s.title, attrs: { for: id } })]));
   });
+  const cid = "sc-custom";
+  const cin = el("input", { attrs: { type: "radio", name: "scenario", id: cid, value: "custom" } });
+  cin.addEventListener("change", () => selectScenario("custom"));
+  box.append(el("div", { class: "opt" }, [cin, el("label", { text: CUSTOM_LABEL, attrs: { for: cid } })]));
   $("picker").append(box);
 }
 
@@ -60,8 +73,69 @@ function buildBreaker() {
   sel.addEventListener("change", () => { broken = (sel.value || null) as BrokenGuard | null; render(); });
   $("break-go").addEventListener("click", () => {
     const first = hits.find(h => h.id !== shown.id) ?? hits[0];
-    if (first) selectScenario(first.id, true);
+    if (first) selectScenario(first.id);
   });
+}
+
+// ───────── build your own failure story ─────────
+function buildComposer() {
+  const pal = $("palette");
+  for (const it of PALETTE) {
+    const b = el("button", { text: `+ ${it.label}`, attrs: { type: "button", "data-code": it.code } });
+    b.addEventListener("click", () => { if (story.length < MAX_STEPS && !(it.single && story.includes(it.code))) { story.push(it.code); ran = false; renderComposer(`Added “${it.label}”.`); } });
+    pal.append(b);
+  }
+  $("cmp-run").addEventListener("click", () => runStory(true));
+  $("cmp-clear").addEventListener("click", () => { story = []; ran = false; clearHash(); renderComposer("Cleared."); render(); });
+  $("cmp-copy").addEventListener("click", copyLink);
+  $("cmp-edit").addEventListener("click", () => { ran = false; renderComposer("Edit your steps, then run it again."); render(); ($("palette").querySelector("button:not(:disabled)") as HTMLElement | null)?.focus(); });
+  renderComposer("");
+}
+
+function renderComposer(msg: string) {
+  const seq = $("seq"); seq.replaceChildren();
+  story.forEach((c, i) => {
+    const it = PALETTE.find(p => p.code === c)!;
+    const rm = el("button", { text: "Remove", attrs: { type: "button", "aria-label": `Remove step ${i + 1}: ${it.label}` } });
+    rm.addEventListener("click", () => { story.splice(i, 1); ran = false; renderComposer(`Removed “${it.label}”.`); });
+    seq.append(el("li", {}, [el("span", { text: it.label }), rm]));
+  });
+  $("seq-empty").hidden = story.length > 0;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#palette button")) {
+    const it = PALETTE.find(p => p.code === b.dataset.code)!;
+    b.disabled = story.length >= MAX_STEPS || (it.single && story.includes(it.code));
+  }
+  const okLen = validStory(story);
+  ($("cmp-run") as HTMLButtonElement).disabled = !okLen;
+  ($("cmp-copy") as HTMLButtonElement).disabled = !(ran && okLen);
+  $("composer").classList.toggle("ran", custom && ran);
+  $("cmp-run").hidden = custom && ran;
+  $("cmp-edit").hidden = !(custom && ran);
+  $("cmp-status").textContent = msg || (story.length < MIN_STEPS ? `Add ${MIN_STEPS - story.length} more to run it.` : "");
+}
+
+function runStory(setHash: boolean) {
+  if (!validStory(story)) return;
+  custom = true; ran = true;
+  current = compose(story); shown = current; clearSeed();
+  syncPickers("custom");
+  const h = "#story=" + encodeStory(story);
+  if (setHash && location.hash !== h) history.replaceState(null, "", location.pathname + location.search + h);
+  renderComposer("");
+  render();
+  if (setHash) $("sum-h").focus();
+}
+
+async function copyLink() {
+  const url = location.href;
+  try { await navigator.clipboard.writeText(url); $("cmp-status").textContent = "Link copied. It holds only your list of steps."; }
+  catch { $("cmp-status").textContent = "Couldn't copy automatically. Copy the address from your browser bar."; }
+}
+
+function applyHash() {
+  const codes = parseStory(location.hash);
+  if (!codes) return;
+  story = codes; runStory(false);
 }
 
 function card(r: RunResult, title: string): HTMLElement {
@@ -106,7 +180,10 @@ function failPhrase(h: Impact): string {
 }
 function breakCopy(): { text: string; suggest: boolean } {
   if (!broken) return { text: "", suggest: false };
-  const here = hits.find(h => h.id === shown.id);
+  const g = results.guarded.verdict;
+  const here: Impact | undefined = custom
+    ? (g.kind !== "ok" ? { id: shown.id, title: shown.title, headline: g.headline, lostCents: g.lostCents, kind: g.kind } : undefined)
+    : hits.find(h => h.id === shown.id);
   const others = hits.filter(h => h.id !== shown.id);
   if (here) {
     const extra = others.length ? ` Also fails: ${others.map(h => `“${h.title}” (${failPhrase(h)})`).join("; ")}.` : "";
@@ -130,7 +207,13 @@ function renderBreak() {
 
 function render() {
   stop();
+  const show = !custom || ran;
+  $("composer").hidden = !custom;
+  $("summary").hidden = !show; $("timeline").hidden = !show;
+  if (!show) { $("sum-h").textContent = ""; return; }
   results = runBoth(shown, broken);
+  const where = (custom ? `Custom story ${encodeStory(story)}` : `Scenario ${shown.id}`) + (broken ? `, guard off: ${broken}` : "");
+  ($("fb-link") as HTMLAnchorElement).href = `${FB}&where=${encodeURIComponent(where)}`;
   $("sum-h").textContent = shown.blurb;
   const guardedTitle = broken ? `Guarded state machine, ${brokenName().toLowerCase()} off` : "Guarded state machine";
   $("cards").replaceChildren(card(results.naive, "Naive state machine"), card(results.guarded, guardedTitle));
@@ -205,8 +288,11 @@ function runSeed() {
 
 buildPicker();
 buildBreaker();
+buildComposer();
+window.addEventListener("hashchange", applyHash);
 $("replay").addEventListener("click", replay);
 $("showall").addEventListener("click", showAll);
 $("seed-go").addEventListener("click", runSeed);
 $("seed-reset").addEventListener("click", () => { shown = current; clearSeed(); render(); });
 render();
+if (parseStory(location.hash)) applyHash();

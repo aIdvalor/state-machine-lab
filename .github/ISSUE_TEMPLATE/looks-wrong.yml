@@ -1,0 +1,36 @@
+name: Think this is wrong?
+description: A result, a guard or the explanation looks wrong to you.
+title: "[looks wrong] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Anyone can read it, so don't paste anything private.
+        A human reads each one. Nothing is sent or changed automatically. All data in the lab is simulated.
+  - type: input
+    id: where
+    attributes:
+      label: Which scenario or story?
+      description: Prefilled when you come from the page. For a custom story, paste the link (it holds only a list of steps).
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What looks wrong?
+      description: What did the page say, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: A failure I'd like to see (optional)
+      description: Describe a real-world mess a payments or order flow should survive.
+  - type: checkboxes
+    id: ack
+    attributes:
+      label: Confirm
+      options:
+        - label: I understand this issue is public.
+          required: true

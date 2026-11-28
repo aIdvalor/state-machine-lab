@@ -25,9 +25,11 @@ async function pickScenario(p, name, id) {
   if (name === "mobile") await p.selectOption("#sc-select", id);
   else await p.click(`label[for=sc-${id}]`);
 }
+const add = (p, code) => p.click(`#palette button[data-code=${code}]`);
 
 for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 } }], ["mobile", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
   const ctx = await b.newContext({ deviceScaleFactor: 2, ...opts });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await ctx.route("**/*", r => { const u = r.request().url(); if (u.startsWith(origin + "/") || /^(data|blob):/.test(u)) return r.continue(); external.push(`${name}: ${u}`); return r.abort(); });
   await ctx.route("**/__axe.js", r => r.fulfill({ contentType: "text/javascript", body: AXE })); // later routes win
   const p = await ctx.newPage();
@@ -35,8 +37,8 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   p.on("console", m => { if (/Content Security Policy|Refused to/i.test(m.text()) || m.type() === "error") csp.push(`${name}: ${m.text()}`); });
   await p.goto(url, { waitUntil: "networkidle" });
   ok((await p.locator("h1").count()) === 1, "one h1");
-  ok((await p.locator("#sc-select option").count()) === 8, "8 scenario options");
-  ok((await p.locator("input[name=scenario]").count()) === 8, "8 scenario radios");
+  ok((await p.locator("#sc-select option").count()) === 9, "8 scenarios + build-your-own");
+  ok((await p.locator("input[name=scenario]").count()) === 9, "8 scenario radios + build-your-own");
   const selectVisible = await p.locator("#sc-select").evaluate(el => getComputedStyle(el).display !== "none");
   const radiosVisible = await p.locator(".opts").evaluate(el => getComputedStyle(el).display !== "none");
   if (name === "mobile") { ok(selectVisible && !radiosVisible, "mobile uses the compact select, not stacked radios"); }
@@ -78,6 +80,48 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   ok(/Correct: no money moved wrongly/.test(await p.textContent("#cards")), "all guards on: guarded holds again");
   ok(!(await p.textContent("#break-out")), "status clears when all guards are on");
 
+  // build your own failure story: compose, run, share, reload
+  await pickScenario(p, name, "custom");
+  ok(await p.locator("#composer").isVisible() && !(await p.locator("#summary").isVisible()), "composer shown, results wait for a run");
+  ok(await p.locator("#cmp-run").isDisabled(), "run is disabled until 3 steps");
+  await axe(p, `${name} composer empty`);
+  await add(p, "r100"); await add(p, "dup"); await add(p, "cb");
+  ok(await p.locator("#seq li").count() === 3 && !(await p.locator("#cmp-run").isDisabled()), "3 steps enable run");
+  ok(await p.locator("#palette button[data-code=cb]").isDisabled(), "single-use steps disable after use");
+  await p.click("#cmp-run");
+  ok((await p.evaluate(() => location.hash)) === "#story=r100-dup-cb", "story is encoded in the hash");
+  ok(/Your story: a \$100 payment, then a \$100 refund request/.test(await p.textContent("#sum-h")), "headline describes the story");
+  ok(/Paid out \$[0-9]+ too much/.test(await p.textContent("#cards")) && /Correct/.test(await p.textContent("#cards")), "naive loses money, guarded correct");
+  ok(/Custom%20story%20r100-dup-cb/.test(await p.getAttribute("#fb-link", "href")), "feedback link prefills the story");
+  ok(/github\.com\/aIdvalor\/state-machine-lab\/issues\/new\?template=looks-wrong\.yml/.test(await p.getAttribute("#fb-link", "href")), "feedback link targets the issue form");
+  ok(/public GitHub issue/.test(await p.textContent(".feedback")), "feedback copy is honest");
+  await p.click("#cmp-copy");
+  await p.waitForFunction(() => /Link copied/.test(document.getElementById("cmp-status").textContent));
+  const copied = await p.evaluate(() => navigator.clipboard.readText());
+  ok(copied.endsWith("#story=r100-dup-cb"), "copied link carries the story");
+  await p.waitForTimeout(500); // entry animation
+  await axe(p, `${name} custom result`);
+  await p.screenshot({ path: `${OUT}/lab-${name}-custom.png`, fullPage: true });
+  // a shared link reproduces the same result in a fresh page
+  const p2 = await ctx.newPage();
+  p2.on("pageerror", e => errors.push(`${name} shared: ${e.message}`));
+  await p2.goto(copied, { waitUntil: "networkidle" });
+  ok(/Your story:/.test(await p2.textContent("#sum-h")) && await p2.locator("#seq li").count() === 3, "shared link restores the story");
+  ok((await p2.textContent("#cards")) === (await p.textContent("#cards")), "shared link gives the same result");
+  await p2.close();
+  // junk in the hash is ignored, not executed
+  const p3 = await ctx.newPage();
+  p3.on("pageerror", e => errors.push(`${name} junk: ${e.message}`));
+  await p3.goto(url + "#story=<img src=x onerror=alert(1)>", { waitUntil: "networkidle" });
+  ok(await p3.locator("#composer").isHidden() && /payment provider delivers/.test(await p3.textContent("#sum-h")), "invalid hash falls back to the default view");
+  await p3.close();
+  // break a guard also works on a custom story
+  await p.selectOption("#break-sel", "idempotency-key");
+  ok(/Idempotency key is off/.test(await p.textContent("#break-out")), "break-a-guard works on a custom story");
+  await p.selectOption("#break-sel", "");
+  await pickScenario(p, name, "refund-vs-chargeback");
+  ok(!(await p.evaluate(() => location.hash)), "leaving custom mode clears the hash");
+
   // disclosure panels + seed + how-it-works
   await pickScenario(p, name, "refund-vs-chargeback");
   await p.click("#why summary");
@@ -93,6 +137,16 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   await p.waitForTimeout(500); // let the entry animation finish before measuring contrast
   await axe(p, `${name} all disclosures open`);
   if (name === "mobile") await p.screenshot({ path: `${OUT}/lab-mobile-method.png`, fullPage: true });
+  await ctx.close();
+}
+{ // README screenshot: one clean desktop view of a shared custom story
+  const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1 });
+  await ctx.route("**/*", r => { const u = r.request().url(); if (u.startsWith(origin + "/")) return r.continue(); return r.abort(); });
+  const p = await ctx.newPage();
+  await p.goto(url + "#story=r100-dup-cb", { waitUntil: "networkidle" });
+  await p.waitForTimeout(400);
+  mkdirSync(join(HERE, "..", "docs"), { recursive: true });
+  await p.screenshot({ path: join(HERE, "..", "docs", "screenshot.png") });
   await ctx.close();
 }
 await b.close(); close();

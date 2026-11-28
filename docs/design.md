@@ -76,5 +76,9 @@ Guards in the guarded handler (each shows up by name on the page when it fires):
 
 The page also has a "Break a guard" control. Switching one protection off (refund cap, one-in-flight, terminal states, idempotency key, hold-until-ready, reconciliation, or dispute evidence) replays the same story and shows which one now fails, and by how much. Other guards stay on, so layered defences are visible: for example, turning off "finished stays finished" reopens the order, but the refund cap still stops a second payout.
 
+**Build your own failure story.** The visitor picks 3 to 6 steps from a palette (refund requests, a second agent, a duplicate webhook, timeout and retry, lost confirmation, chargeback, stale webhook, early capture, partial capture). `compose()` turns the list into a scenario. The list is the whole input and lives in the URL hash (`#story=r100-dup-cb`). The parser accepts only known codes, so a shared link can't carry free text. Property tests run thousands of random compositions, plain and seeded-perturbed, against the invariants.
+
+**Feedback.** A "Think this is wrong?" link opens a GitHub issue form (`.github/ISSUE_TEMPLATE/looks-wrong.yml`) on `aIdvalor/state-machine-lab`. The copy says plainly that the issue is public. Only the scenario name or story code is prefilled, and the visitor can edit it.
+
 ## Next slice
-A "break a guard" walkthrough clip, any leftover page polish, and a decision with Vlad on when this goes public and who reviews it first.
+Decide with Vlad when this goes public and who reviews it first. Then create the repo, enable GitHub Pages and run a post-publish check.

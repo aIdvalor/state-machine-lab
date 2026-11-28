@@ -266,7 +266,7 @@
         }
         return "parked";
       }
-      o.seen.push(e.id);
+      if (d.kind !== "duplicate") o.seen.push(e.id);
       if (d.kind === "apply") {
         const text = applyGuarded(o, e, effects, broken2);
         notes.push({ ev: e, verdict: released ? "released" : "applied", code: released ? "released" : void 0, text: released ? `Released from hold. ${text}` : text });
@@ -587,6 +587,105 @@
     { id: "evidence", name: "Dispute evidence" }
   ];
 
+  // src/story.ts
+  var PALETTE = [
+    { code: "r40", label: "Refund request, $40", single: false, plain: "a $40 refund request" },
+    { code: "r100", label: "Refund request, $100", single: false, plain: "a $100 refund request" },
+    { code: "ag2", label: "Second agent refunds $70", single: false, plain: "a second agent refunding $70 at the same moment" },
+    { code: "dup", label: "Duplicate webhook", single: false, plain: "the last message delivered twice" },
+    { code: "to", label: "Timeout, then retry", single: true, plain: "a refund that times out and is retried" },
+    { code: "lost", label: "Settlement webhook lost", single: true, plain: "a refund confirmation that never arrives" },
+    { code: "cb", label: "Chargeback", single: true, plain: "a chargeback that the merchant loses" },
+    { code: "stale", label: "Stale webhook later", single: true, plain: "an old capture webhook arriving late" },
+    { code: "early", label: "Capture overtakes auth", single: true, plain: "the capture arriving before the authorization" },
+    { code: "part", label: "Partial capture, $60", single: true, plain: "only $60 of the $100 being captured" }
+  ];
+  var MIN_STEPS = 3;
+  var MAX_STEPS = 6;
+  var BY_CODE = new Map(PALETTE.map((p) => [p.code, p]));
+  function validStory(codes) {
+    if (codes.length < MIN_STEPS || codes.length > MAX_STEPS) return false;
+    const seen = /* @__PURE__ */ new Set();
+    for (const c of codes) {
+      const p = BY_CODE.get(c);
+      if (!p) return false;
+      if (p.single) {
+        if (seen.has(c)) return false;
+        seen.add(c);
+      }
+    }
+    return true;
+  }
+  var encodeStory = (codes) => codes.join("-");
+  function parseStory(hash) {
+    const m = /^#story=([a-z0-9-]{1,80})$/.exec(hash);
+    if (!m) return null;
+    const codes = m[1].split("-");
+    return validStory(codes) ? codes : null;
+  }
+  function describeStory(codes) {
+    const parts = codes.map((c) => BY_CODE.get(c).plain);
+    return `Your story: a $100 payment, then ${parts.join(", then ")}.`;
+  }
+  function compose(codes) {
+    const part = codes.includes("part"), early = codes.includes("early");
+    const cap = part ? 6e3 : 1e4, auth = 1e4;
+    const A2 = (id, at, ev) => ({ at, ev: { id, ...ev } });
+    const authorized = A2("a0", early ? 2 : 1, { type: "authorized", amount: auth });
+    const captured = A2("c0", early ? 1 : 2, { type: "captured", amount: cap });
+    const arrivals = [authorized, captured];
+    let t = 4;
+    let last = captured;
+    let lastRefundAt = null;
+    codes.forEach((c, i) => {
+      const refund = (amount, at) => {
+        const a = A2(`s${i}`, at, { type: "refund_requested", key: `k${i}`, amount });
+        arrivals.push(a);
+        last = a;
+        lastRefundAt = at;
+      };
+      switch (c) {
+        case "r40":
+          refund(4e3, t);
+          t += 4;
+          break;
+        case "r100":
+          refund(1e4, t);
+          t += 4;
+          break;
+        case "ag2":
+          if (lastRefundAt !== null) refund(7e3, lastRefundAt);
+          else {
+            refund(7e3, t);
+            t += 4;
+          }
+          break;
+        case "dup":
+          arrivals.push({ at: last.at + 1, ev: last.ev });
+          break;
+        case "cb": {
+          arrivals.push(A2(`s${i}`, t, { type: "chargeback_opened", amount: cap }));
+          arrivals.push(A2(`s${i}x`, t + 3, { type: "chargeback_lost" }));
+          t += 6;
+          break;
+        }
+        case "stale":
+          arrivals.push({ at: t + 8, ev: captured.ev });
+          t += 4;
+          break;
+        default:
+          break;
+      }
+    });
+    return {
+      id: "custom",
+      title: "Your own story",
+      blurb: describeStory(codes),
+      arrivals,
+      faults: { lostAcks: codes.includes("to") ? 1 : 0, settled: codes.includes("lost") ? "dropped" : "normal" }
+    };
+  }
+
   // src/ui.ts
   var $ = (id) => document.getElementById(id);
   function el(tag, props = {}, kids = []) {
@@ -603,25 +702,49 @@
   var timer;
   var results;
   var hits = [];
+  var story = [];
+  var custom = false;
+  var ran = false;
+  var FB = "https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml";
+  var CUSTOM_LABEL = "Build your own failure story";
   var TAG = { guard: "\u2713 Guard", harm: "\u2715 Problem", ok: "", info: "" };
   var stateName = (s) => s.replaceAll("_", " ");
   var brokenName = () => BREAKABLES.find((b) => b.id === broken)?.name ?? "a guard";
-  function selectScenario(id, resetSeed = true) {
-    const s = SCENARIOS.find((x) => x.id === id);
-    if (!s) return;
-    current = s;
-    if (resetSeed) {
-      shown = s;
-      clearSeed();
-    } else shown = shown.id === s.id && shown !== s ? shown : s;
+  function syncPickers(id) {
     const sel = $("sc-select");
     if (sel.value !== id) sel.value = id;
     for (const r of document.querySelectorAll("input[name=scenario]")) r.checked = r.value === id;
+  }
+  function clearHash() {
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  }
+  function selectScenario(id) {
+    if (id === "custom") {
+      custom = true;
+      syncPickers("custom");
+      ran = validStory(story) && !!parseStory(location.hash);
+      if (ran) runStory(false);
+      else {
+        renderComposer("");
+        render();
+      }
+      return;
+    }
+    const s = SCENARIOS.find((x) => x.id === id);
+    if (!s) return;
+    custom = false;
+    ran = false;
+    current = s;
+    shown = s;
+    clearSeed();
+    clearHash();
+    syncPickers(id);
     render();
   }
   function buildPicker() {
     const sel = $("sc-select");
     for (const s of SCENARIOS) sel.append(el("option", { text: s.title, attrs: { value: s.id } }));
+    sel.append(el("option", { text: CUSTOM_LABEL, attrs: { value: "custom" } }));
     sel.value = current.id;
     sel.addEventListener("change", () => selectScenario(sel.value));
     const box = el("div", { class: "opts" });
@@ -632,6 +755,10 @@
       input.addEventListener("change", () => selectScenario(s.id));
       box.append(el("div", { class: "opt" }, [input, el("label", { text: s.title, attrs: { for: id } })]));
     });
+    const cid = "sc-custom";
+    const cin = el("input", { attrs: { type: "radio", name: "scenario", id: cid, value: "custom" } });
+    cin.addEventListener("change", () => selectScenario("custom"));
+    box.append(el("div", { class: "opt" }, [cin, el("label", { text: CUSTOM_LABEL, attrs: { for: cid } })]));
     $("picker").append(box);
   }
   function buildBreaker() {
@@ -644,8 +771,93 @@
     });
     $("break-go").addEventListener("click", () => {
       const first = hits.find((h) => h.id !== shown.id) ?? hits[0];
-      if (first) selectScenario(first.id, true);
+      if (first) selectScenario(first.id);
     });
+  }
+  function buildComposer() {
+    const pal = $("palette");
+    for (const it of PALETTE) {
+      const b = el("button", { text: `+ ${it.label}`, attrs: { type: "button", "data-code": it.code } });
+      b.addEventListener("click", () => {
+        if (story.length < MAX_STEPS && !(it.single && story.includes(it.code))) {
+          story.push(it.code);
+          ran = false;
+          renderComposer(`Added \u201C${it.label}\u201D.`);
+        }
+      });
+      pal.append(b);
+    }
+    $("cmp-run").addEventListener("click", () => runStory(true));
+    $("cmp-clear").addEventListener("click", () => {
+      story = [];
+      ran = false;
+      clearHash();
+      renderComposer("Cleared.");
+      render();
+    });
+    $("cmp-copy").addEventListener("click", copyLink);
+    $("cmp-edit").addEventListener("click", () => {
+      ran = false;
+      renderComposer("Edit your steps, then run it again.");
+      render();
+      $("palette").querySelector("button:not(:disabled)")?.focus();
+    });
+    renderComposer("");
+  }
+  function renderComposer(msg) {
+    const seq = $("seq");
+    seq.replaceChildren();
+    story.forEach((c, i) => {
+      const it = PALETTE.find((p) => p.code === c);
+      const rm = el("button", { text: "Remove", attrs: { type: "button", "aria-label": `Remove step ${i + 1}: ${it.label}` } });
+      rm.addEventListener("click", () => {
+        story.splice(i, 1);
+        ran = false;
+        renderComposer(`Removed \u201C${it.label}\u201D.`);
+      });
+      seq.append(el("li", {}, [el("span", { text: it.label }), rm]));
+    });
+    $("seq-empty").hidden = story.length > 0;
+    for (const b of document.querySelectorAll("#palette button")) {
+      const it = PALETTE.find((p) => p.code === b.dataset.code);
+      b.disabled = story.length >= MAX_STEPS || it.single && story.includes(it.code);
+    }
+    const okLen = validStory(story);
+    $("cmp-run").disabled = !okLen;
+    $("cmp-copy").disabled = !(ran && okLen);
+    $("composer").classList.toggle("ran", custom && ran);
+    $("cmp-run").hidden = custom && ran;
+    $("cmp-edit").hidden = !(custom && ran);
+    $("cmp-status").textContent = msg || (story.length < MIN_STEPS ? `Add ${MIN_STEPS - story.length} more to run it.` : "");
+  }
+  function runStory(setHash) {
+    if (!validStory(story)) return;
+    custom = true;
+    ran = true;
+    current = compose(story);
+    shown = current;
+    clearSeed();
+    syncPickers("custom");
+    const h = "#story=" + encodeStory(story);
+    if (setHash && location.hash !== h) history.replaceState(null, "", location.pathname + location.search + h);
+    renderComposer("");
+    render();
+    if (setHash) $("sum-h").focus();
+  }
+  async function copyLink() {
+    const url = location.href;
+    try {
+      await navigator.clipboard.writeText(url);
+      $("cmp-status").textContent = "Link copied. It holds only your list of steps.";
+    } catch {
+      $("cmp-status").textContent = "Couldn't copy automatically. Copy the address from your browser bar.";
+    }
+  }
+  function applyHash() {
+    const codes = parseStory(location.hash);
+    if (!codes) return;
+    story = codes;
+    runStory(false);
   }
   function card(r, title) {
     const good = r.verdict.kind === "ok";
@@ -687,7 +899,8 @@
   }
   function breakCopy() {
     if (!broken) return { text: "", suggest: false };
-    const here = hits.find((h) => h.id === shown.id);
+    const g = results.guarded.verdict;
+    const here = custom ? g.kind !== "ok" ? { id: shown.id, title: shown.title, headline: g.headline, lostCents: g.lostCents, kind: g.kind } : void 0 : hits.find((h) => h.id === shown.id);
     const others = hits.filter((h) => h.id !== shown.id);
     if (here) {
       const extra = others.length ? ` Also fails: ${others.map((h) => `\u201C${h.title}\u201D (${failPhrase(h)})`).join("; ")}.` : "";
@@ -709,7 +922,17 @@
   }
   function render() {
     stop();
+    const show = !custom || ran;
+    $("composer").hidden = !custom;
+    $("summary").hidden = !show;
+    $("timeline").hidden = !show;
+    if (!show) {
+      $("sum-h").textContent = "";
+      return;
+    }
     results = runBoth(shown, broken);
+    const where = (custom ? `Custom story ${encodeStory(story)}` : `Scenario ${shown.id}`) + (broken ? `, guard off: ${broken}` : "");
+    $("fb-link").href = `${FB}&where=${encodeURIComponent(where)}`;
     $("sum-h").textContent = shown.blurb;
     const guardedTitle = broken ? `Guarded state machine, ${brokenName().toLowerCase()} off` : "Guarded state machine";
     $("cards").replaceChildren(card(results.naive, "Naive state machine"), card(results.guarded, guardedTitle));
@@ -792,6 +1015,8 @@
   }
   buildPicker();
   buildBreaker();
+  buildComposer();
+  window.addEventListener("hashchange", applyHash);
   $("replay").addEventListener("click", replay);
   $("showall").addEventListener("click", showAll);
   $("seed-go").addEventListener("click", runSeed);
@@ -801,4 +1026,5 @@
     render();
   });
   render();
+  if (parseStory(location.hash)) applyHash();
 })();

@@ -85,3 +85,11 @@ test("guarded: a replayed webhook is recognised by its event id (first line of d
   const again = handleGuarded(first, A);
   assert.equal(again.notes[0]!.code, "dedupe-event"); assert.equal(again.effects.length, 0);
 });
+
+test("guarded: a duplicate of a held event does not stop the held event from being released", () => {
+  let r = handleGuarded(newOrder("o"), C);        // capture arrives first: held
+  r = handleGuarded(r.order, C);                  // its duplicate arrives while it is held
+  assert.equal(r.notes[0]!.code, "dedupe-event");
+  r = handleGuarded(r.order, A);                  // authorization arrives: the held capture must still apply
+  assert.equal(r.order.state, "captured"); assert.equal(r.order.parked.length, 0);
+});
