@@ -27,7 +27,7 @@ test("guarded: same event id twice is applied once", () => {
 test("guarded: same idempotency key with a fresh event id creates no second refund", () => {
   const { o, fx } = feedAll([A, C, ev("r1", { type: "refund_requested", key: "k", amount: 100 }), ev("r1b", { type: "refund_requested", key: "k", amount: 100 })]);
   assert.equal(fx, 2); // receipt + one refund
-  assert.deepEqual(o.pending, { key: "k", amount: 100 });
+  assert.deepEqual(o.pending, [{ key: "k", amount: 100 }]);
 });
 
 test("guarded: out-of-order capture is parked then released", () => {

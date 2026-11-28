@@ -1,18 +1,20 @@
 // Deterministic fault-injection simulator. Same scenario + same mode => same timeline, always.
-import { type Effect, type Ev, type Order, type State, type Note, type GuardCode, TERMINAL, describe, handleGuarded, handleNaive, newOrder, usd } from "./core.ts";
+import { type BrokenGuard, type Effect, type Ev, type Order, type State, type Note, type GuardCode, TERMINAL, describe, handleGuarded, handleNaive, newOrder, usd } from "./core.ts";
 import type { Scenario } from "./scenarios.ts";
 
 export type Mode = "naive" | "guarded";
 export type Actor = "app" | "webhook" | "provider" | "outbox" | "reconcile";
+export type Who = "Customer" | "Merchant" | "Payment provider" | "Agent";
 export interface TimelineEntry {
-  tick: number; actor: Actor; event: string; result: string;
+  tick: number; actor: Actor; who: Who; event: string; result: string;
   verdict: "ok" | "guard" | "harm" | "info"; code?: GuardCode; state: State;
 }
 export interface Exec { logicalId: string; kind: Effect["kind"]; amount: number; tick: number }
 export interface Violation { rule: "over-refund" | "duplicate-effect" | "terminal-moved"; detail: string }
 export interface Verdict { kind: "ok" | "overpaid" | "duplicate" | "stuck" | "corrupt"; lostCents: number; headline: string }
 export interface RunResult {
-  mode: Mode; scenarioId: string; timeline: TimelineEntry[]; order: Order; execs: Exec[];
+  mode: Mode; scenarioId: string; broken: BrokenGuard | null;
+  timeline: TimelineEntry[]; order: Order; execs: Exec[];
   capturedTruth: number; refundsPaid: number; chargebackLoss: number;
   violations: Violation[]; verdict: Verdict; guards: GuardCode[]; rawEvents: { tick: number; ev: Ev }[];
 }
@@ -31,14 +33,24 @@ export const capturedTruth = (sc: Scenario): number => {
   return c && c.type === "captured" ? c.amount : 0;
 };
 
-export function run(sc: Scenario, mode: Mode): RunResult {
+export function whoOf(actor: Actor, event: string): Who {
+  if (actor === "app") return "Agent";
+  if (actor === "outbox" || actor === "reconcile") return "Merchant";
+  if (actor === "provider") return "Payment provider";
+  // webhooks from the provider, except a chargeback which starts with the customer
+  if (/^Chargeback /.test(event)) return "Customer";
+  return "Payment provider";
+}
+
+export function run(sc: Scenario, mode: Mode, broken: BrokenGuard | null = null): RunResult {
   const guarded = mode === "guarded";
+  if (!guarded) broken = null;
   const agenda: Item[] = [];
   let n = 0;
   const push = (i: DistOmit<Item, "n">) => agenda.push({ ...i, n: n++ } as Item);
   for (const a of sc.arrivals) push({ tick: a.at, kind: "arrive", ev: a.ev });
   const lastArrival = Math.max(...sc.arrivals.map(a => a.at));
-  if (guarded) push({ tick: lastArrival + 20, kind: "reconcile" });
+  if (guarded && broken !== "reconcile") push({ tick: lastArrival + 20, kind: "reconcile" });
 
   let order = newOrder("ord_1");
   const timeline: TimelineEntry[] = [];
@@ -56,7 +68,7 @@ export function run(sc: Scenario, mode: Mode): RunResult {
 
   const log = (tick: number, actor: Actor, event: string, result: string, verdict: TimelineEntry["verdict"], code?: GuardCode) => {
     if (code) guards.add(code);
-    timeline.push({ tick, actor, event, result, verdict, code, state: order.state });
+    timeline.push({ tick, actor, who: whoOf(actor, event), event, result, verdict, code, state: order.state });
   };
   const label = (e: Effect): string =>
     e.kind === "refund" ? `Refund ${usd(e.amount)} sent to provider (key ${e.id})`
@@ -68,6 +80,7 @@ export function run(sc: Scenario, mode: Mode): RunResult {
     const calls = (callCount.get(e.id) ?? 0) + 1; callCount.set(e.id, calls);
     const ackLost = e.kind === "refund" && calls <= sc.faults.lostAcks;
     if (key && seenKeys.has(key)) return { executed: false, ackLost, first: false };
+    seenKeys.add(e.id); // recorded even when the key is not enforced, so reconciliation can still see the payout
     if (key) seenKeys.add(key);
     const count = (execCount.get(e.id) ?? 0) + 1; execCount.set(e.id, count);
     const amount = e.kind === "refund" ? e.amount : 0;
@@ -104,7 +117,7 @@ export function run(sc: Scenario, mode: Mode): RunResult {
   function dispatch(tick: number) {
     for (const o of outbox) {
       if (o.done || o.nextAt > tick) continue;
-      const r = provider(o.effect, o.effect.id, tick);
+      const r = provider(o.effect, broken === "idempotency-key" ? null : o.effect.id, tick);
       o.attempts++;
       const retry = o.attempts > 1;
       if (!r.executed) {
@@ -120,7 +133,7 @@ export function run(sc: Scenario, mode: Mode): RunResult {
   }
 
   function feed(tick: number, ev: Ev, actor: Actor) {
-    const r = guarded ? handleGuarded(order, ev) : handleNaive(order, ev);
+    const r = guarded ? handleGuarded(order, ev, broken) : handleNaive(order, ev);
     const prev = order.state;
     order = r.order;
     for (const note of r.notes) {
@@ -146,13 +159,14 @@ export function run(sc: Scenario, mode: Mode): RunResult {
       case "dispatch": dispatch(it.tick); break;
       case "naive-call": callNaive(it.effect, it.tick, it.attempt); break;
       case "reconcile": {
-        if (order.pending && seenKeys.has(order.pending.key)) {
-          const ev: Ev = { id: `recon:${order.pending.key}`, type: "refund_settled", key: order.pending.key, amount: order.pending.amount };
+        const recon = order.pending.find(p => seenKeys.has(p.key));
+        if (recon) {
+          const ev: Ev = { id: `recon:${recon.key}`, type: "refund_settled", key: recon.key, amount: recon.amount };
           const before = timeline.length;
           feed(it.tick, ev, "reconcile");
           for (const t of timeline.slice(before)) { t.actor = "reconcile"; t.code = "reconcile"; t.verdict = "guard"; t.event = "Reconciliation job compares books with provider ledger"; t.result = `Found refund ${ev.key} paid at the provider but never recorded; recorded it. ${t.result}`; }
           guards.add("reconcile");
-        } else if (order.pending) {
+        } else if (order.pending.length) {
           for (const o of outbox) if (!o.done) o.nextAt = it.tick;
           push({ tick: it.tick, kind: "dispatch" });
           log(it.tick, "reconcile", "Reconciliation job compares books with provider ledger", "Refund still unpaid; pushed it back through the outbox", "guard", "reconcile");
@@ -178,7 +192,7 @@ export function run(sc: Scenario, mode: Mode): RunResult {
 
   const violations = checkInvariants({ execs, truth, chargebackLoss, transitions, order });
   const verdict = judge({ violations, order, execs, refundsPaid, truth, chargebackLoss, sc });
-  return { mode, scenarioId: sc.id, timeline, order, execs, capturedTruth: truth, refundsPaid, chargebackLoss, violations, verdict, guards: [...guards], rawEvents };
+  return { mode, scenarioId: sc.id, broken, timeline, order, execs, capturedTruth: truth, refundsPaid, chargebackLoss, violations, verdict, guards: [...guards], rawEvents };
 }
 
 // ───────────────────────── invariants ─────────────────────────
@@ -210,10 +224,22 @@ function judge(a: { violations: Violation[]; order: Order; execs: Exec[]; refund
   if (violations.some(x => x.rule === "terminal-moved")) return { kind: "corrupt", lostCents: 0, headline: "A finished order was reopened" };
   if (violations.some(x => x.rule === "duplicate-effect")) return { kind: "duplicate", lostCents: 0, headline: "Sent the customer duplicates" };
   const regressed = (order.state === "created" || order.state === "authorized") && a.truth > 0;
-  if (order.pending || order.parked.length > 0 || regressed)
-    return { kind: "stuck", lostCents: 0, headline: order.pending ? "Stuck: refund never confirmed" : "Stuck: order can't move forward" };
+  if (order.pending.length || order.parked.length > 0 || regressed)
+    return { kind: "stuck", lostCents: 0, headline: order.pending.length ? "Stuck: refund never confirmed" : "Stuck: order can't move forward" };
   const paid = a.refundsPaid;
   return { kind: "ok", lostCents: 0, headline: paid > 0 ? `Correct: ${usd(paid)} refunded once` : "Correct: no money moved wrongly" };
 }
 
-export const runBoth = (sc: Scenario) => ({ naive: run(sc, "naive"), guarded: run(sc, "guarded") });
+export const runBoth = (sc: Scenario, broken: BrokenGuard | null = null) => ({ naive: run(sc, "naive"), guarded: run(sc, "guarded", broken) });
+
+export interface Impact { id: string; title: string; headline: string; lostCents: number; kind: Verdict["kind"] }
+/** Named scenarios that fail when a given guard is switched off. */
+export function impact(broken: BrokenGuard, scenarios: Scenario[]): Impact[] {
+  const out: Impact[] = [];
+  for (const sc of scenarios) {
+    const g = run(sc, "guarded", broken);
+    if (g.verdict.kind !== "ok") out.push({ id: sc.id, title: sc.title, headline: g.verdict.headline, lostCents: g.verdict.lostCents, kind: g.verdict.kind });
+  }
+  return out;
+}
+

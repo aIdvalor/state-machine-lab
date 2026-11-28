@@ -18,7 +18,7 @@
         A("e2", 3, { type: "captured", amount: 1e4 }),
         A("e3", 5, { type: "refund_requested", key: "r1", amount: 4200 }),
         A("e3", 6, { type: "refund_requested", key: "r1", amount: 4200 }),
-        A("e3b", 7, { type: "refund_requested", key: "r1", amount: 4200 })
+        A("e3b", 10, { type: "refund_requested", key: "r1", amount: 4200 })
       ]
     },
     {
@@ -73,7 +73,7 @@
       arrivals: [
         ...base(),
         A("e3", 4, { type: "refund_requested", key: "r1", amount: 1e4 }),
-        A("e2", 12, { type: "captured", amount: 1e4 }),
+        A("e2-late", 12, { type: "captured", amount: 1e4 }),
         A("e6", 14, { type: "refund_requested", key: "r2", amount: 1e4 })
       ]
     },
@@ -122,7 +122,7 @@
     authorized: 0,
     captured: 0,
     refunded: 0,
-    pending: null,
+    pending: [],
     disputeAmount: 0,
     disputeCovered: 0,
     seen: [],
@@ -153,52 +153,60 @@
     }
   }
   var apply = { kind: "apply" };
-  var stale = (o) => isTerminal(o.state) ? { kind: "reject", code: "terminal", text: `Order is already ${o.state}; a finished order never moves again` } : { kind: "reject", code: "stale", text: `Too late: order is already ${o.state}` };
-  function decide(o, e) {
+  var stale = (o, broken2) => isTerminal(o.state) ? broken2 === "terminal" ? apply : { kind: "reject", code: "terminal", text: `Order is already ${o.state}; a finished order never moves again` } : { kind: "reject", code: "stale", text: `Too late: order is already ${o.state}` };
+  var pendingTotal = (o) => o.pending.reduce((s, p) => s + p.amount, 0);
+  function decide(o, e, broken2 = null) {
     if (o.seen.includes(e.id) || o.parked.some((p) => p.id === e.id))
       return { kind: "duplicate", code: "dedupe-event", text: "Already processed this event id; ignored" };
+    const tooEarly = (text) => broken2 === "hold-early" ? { kind: "reject", code: "stale", text: text.replace("held until it is ready", "dropped because hold-until-ready is off") } : { kind: "park", code: "parked", text };
     const s = o.state;
     switch (e.type) {
       case "authorized":
       case "auth_declined":
-        return s === "created" ? apply : stale(o);
+        return s === "created" ? apply : stale(o, broken2);
       case "captured":
-        if (s === "created") return { kind: "park", code: "parked", text: "Arrived before the authorization; held until it is ready" };
-        if (s !== "authorized") return stale(o);
+        if (s === "created") return tooEarly("Arrived before the authorization; held until it is ready");
+        if (s !== "authorized") return stale(o, broken2);
         if (e.amount > o.authorized) return { kind: "reject", code: "capture-exceeds-auth", text: `Capture ${usd(e.amount)} exceeds authorization ${usd(o.authorized)}` };
         return apply;
       case "void_requested":
-        if (s === "created") return { kind: "park", code: "parked", text: "Arrived before the authorization; held until it is ready" };
-        return s === "authorized" ? apply : stale(o);
+        if (s === "created") return tooEarly("Arrived before the authorization; held until it is ready");
+        return s === "authorized" ? apply : stale(o, broken2);
       case "refund_requested": {
-        if (o.keys.includes(e.key)) return { kind: "duplicate", code: "dedupe-key", text: `Idempotency key ${e.key} already used; no second refund` };
+        if (o.keys.includes(e.key) && broken2 !== "idempotency-key")
+          return { kind: "duplicate", code: "dedupe-key", text: `Idempotency key ${e.key} already used; no second refund` };
         if (e.amount <= 0) return { kind: "reject", code: "bad-amount", text: "Refund amount must be positive" };
-        if (s === "created" || s === "authorized") return { kind: "park", code: "parked", text: "Nothing captured yet; held until the capture lands" };
+        if (s === "created" || s === "authorized") return tooEarly("Nothing captured yet; held until the capture lands");
         if (s === "disputed") return { kind: "reject", code: "dispute-open", text: "A chargeback is open; refunds are blocked so money isn't paid out twice" };
-        if (isTerminal(s)) return stale(o);
-        if (o.pending) return { kind: "reject", code: "refund-in-flight", text: `Refund ${o.pending.key} is still in flight; one at a time` };
+        if (isTerminal(s)) {
+          const term = stale(o, broken2);
+          if (term.kind !== "apply") return term;
+        }
+        if (o.pending.length && broken2 !== "one-in-flight")
+          return { kind: "reject", code: "refund-in-flight", text: `Refund ${o.pending[0].key} is still in flight; one at a time` };
         const refundable = o.captured - o.refunded;
-        if (e.amount > refundable) return { kind: "reject", code: "refund-exceeds-captured", text: `Refund ${usd(e.amount)} exceeds what is left to refund (${usd(refundable)})` };
+        if (e.amount > refundable && broken2 !== "refund-cap")
+          return { kind: "reject", code: "refund-exceeds-captured", text: `Refund ${usd(e.amount)} exceeds what is left to refund (${usd(refundable)})` };
         return apply;
       }
       case "refund_settled":
-        if (o.pending && o.pending.key === e.key) return apply;
+        if (o.pending.some((p) => p.key === e.key)) return apply;
         if (o.keys.includes(e.key)) return { kind: "duplicate", code: "dedupe-key", text: `Refund ${e.key} is already recorded; ignored` };
         return { kind: "reject", code: "unknown-refund", text: `No refund with key ${e.key} was ever requested` };
       case "chargeback_opened":
         if (s === "captured" || s === "partially_refunded" || s === "refunded") return apply;
-        if (s === "created" || s === "authorized") return { kind: "park", code: "parked", text: "Nothing captured yet; held until the capture lands" };
+        if (s === "created" || s === "authorized") return tooEarly("Nothing captured yet; held until the capture lands");
         if (s === "disputed") return { kind: "duplicate", code: "dedupe-event", text: "A dispute is already open" };
-        return stale(o);
+        return stale(o, broken2);
       case "chargeback_won":
       case "chargeback_lost":
         if (s === "disputed" || s === "refunded" && o.disputeAmount > 0) return apply;
         if (s === "created" || s === "authorized" || s === "captured" || s === "partially_refunded")
-          return { kind: "park", code: "parked", text: "Arrived before the dispute was opened; held until it is ready" };
-        return stale(o);
+          return tooEarly("Arrived before the dispute was opened; held until it is ready");
+        return stale(o, broken2);
     }
   }
-  function applyGuarded(o, e, fx) {
+  function applyGuarded(o, e, fx, broken2) {
     const from = o.state;
     switch (e.type) {
       case "authorized":
@@ -218,19 +226,21 @@
         fx.push({ kind: "release_auth", id: `release:${o.id}` });
         break;
       case "refund_requested":
-        o.pending = { key: e.key, amount: e.amount };
-        o.keys.push(e.key);
+        o.pending.push({ key: e.key, amount: e.amount });
+        if (!o.keys.includes(e.key)) o.keys.push(e.key);
         fx.push({ kind: "refund", id: e.key, amount: e.amount });
         break;
-      case "refund_settled":
-        o.refunded += o.pending.amount;
-        o.pending = null;
+      case "refund_settled": {
+        const i = o.pending.findIndex((p) => p.key === e.key);
+        const item2 = i >= 0 ? o.pending.splice(i, 1)[0] : void 0;
+        o.refunded += item2?.amount ?? e.amount;
         if (o.state === "captured" || o.state === "partially_refunded") o.state = o.refunded >= o.captured ? "refunded" : "partially_refunded";
         break;
+      }
       case "chargeback_opened": {
         o.disputeAmount = e.amount;
-        o.disputeCovered = Math.min(e.amount, o.refunded + (o.pending?.amount ?? 0));
-        if (o.disputeCovered > 0) fx.push({ kind: "dispute_evidence", id: `evidence:${o.id}`, covered: o.disputeCovered });
+        o.disputeCovered = Math.min(e.amount, o.refunded + pendingTotal(o));
+        if (o.disputeCovered > 0 && broken2 !== "evidence") fx.push({ kind: "dispute_evidence", id: `evidence:${o.id}`, covered: o.disputeCovered });
         if (o.state === "captured" || o.state === "partially_refunded") o.state = "disputed";
         break;
       }
@@ -243,12 +253,12 @@
     }
     return o.state === from ? `Books updated; state stays ${o.state}` : `Moved ${from} \u2192 ${o.state}`;
   }
-  function handleGuarded(input, ev) {
+  function handleGuarded(input, ev, broken2 = null) {
     const o = structuredClone(input);
     const effects = [];
     const notes = [];
     const attempt = (e, released) => {
-      const d = decide(o, e);
+      const d = decide(o, e, broken2);
       if (d.kind === "park") {
         if (!released) {
           o.parked.push(e);
@@ -258,9 +268,18 @@
       }
       o.seen.push(e.id);
       if (d.kind === "apply") {
-        const text = applyGuarded(o, e, effects);
+        const text = applyGuarded(o, e, effects, broken2);
         notes.push({ ev: e, verdict: released ? "released" : "applied", code: released ? "released" : void 0, text: released ? `Released from hold. ${text}` : text });
-      } else notes.push({ ev: e, verdict: d.kind === "duplicate" ? "duplicate" : "rejected", code: d.code, text: d.text });
+      } else {
+        const dropped = broken2 === "hold-early" && /dropped because hold-until-ready is off/.test(d.text);
+        notes.push({
+          ev: e,
+          verdict: d.kind === "duplicate" ? "duplicate" : "rejected",
+          code: d.code,
+          text: d.text,
+          harm: dropped ? "The event was dropped instead of held, so a later step may get stuck" : void 0
+        });
+      }
       return "done";
     };
     attempt(ev, false);
@@ -301,7 +320,7 @@
         break;
       case "refund_requested":
         if (o.state === "captured" || o.state === "partially_refunded" || o.state === "disputed") {
-          o.pending = { key: e.key, amount: e.amount };
+          o.pending = [{ key: e.key, amount: e.amount }];
           effects.push({ kind: "refund", id: e.key, amount: e.amount });
           text = "Refund sent to the payment provider";
         } else {
@@ -311,7 +330,7 @@
         break;
       case "refund_settled":
         o.refunded += e.amount;
-        o.pending = null;
+        o.pending = [];
         next = o.refunded >= o.captured ? "refunded" : "partially_refunded";
         break;
       case "chargeback_opened":
@@ -338,14 +357,22 @@
     const c = sc.arrivals.find((a) => a.ev.type === "captured")?.ev;
     return c && c.type === "captured" ? c.amount : 0;
   };
-  function run(sc, mode) {
+  function whoOf(actor, event) {
+    if (actor === "app") return "Agent";
+    if (actor === "outbox" || actor === "reconcile") return "Merchant";
+    if (actor === "provider") return "Payment provider";
+    if (/^Chargeback /.test(event)) return "Customer";
+    return "Payment provider";
+  }
+  function run(sc, mode, broken2 = null) {
     const guarded = mode === "guarded";
+    if (!guarded) broken2 = null;
     const agenda = [];
     let n = 0;
     const push = (i) => agenda.push({ ...i, n: n++ });
     for (const a of sc.arrivals) push({ tick: a.at, kind: "arrive", ev: a.ev });
     const lastArrival = Math.max(...sc.arrivals.map((a) => a.at));
-    if (guarded) push({ tick: lastArrival + 20, kind: "reconcile" });
+    if (guarded && broken2 !== "reconcile") push({ tick: lastArrival + 20, kind: "reconcile" });
     let order = newOrder("ord_1");
     const timeline = [];
     const rawEvents = [];
@@ -361,7 +388,7 @@
     const transitions = [];
     const log = (tick, actor, event, result, verdict2, code) => {
       if (code) guards.add(code);
-      timeline.push({ tick, actor, event, result, verdict: verdict2, code, state: order.state });
+      timeline.push({ tick, actor, who: whoOf(actor, event), event, result, verdict: verdict2, code, state: order.state });
     };
     const label = (e) => e.kind === "refund" ? `Refund ${usd(e.amount)} sent to provider (key ${e.id})` : e.kind === "receipt_email" ? "Receipt email sent" : e.kind === "dispute_evidence" ? `Dispute evidence sent: ${usd(e.covered)} already refunded` : "Authorization released";
     function provider(e, key, tick) {
@@ -369,6 +396,7 @@
       callCount.set(e.id, calls);
       const ackLost = e.kind === "refund" && calls <= sc.faults.lostAcks;
       if (key && seenKeys.has(key)) return { executed: false, ackLost, first: false };
+      seenKeys.add(e.id);
       if (key) seenKeys.add(key);
       const count = (execCount.get(e.id) ?? 0) + 1;
       execCount.set(e.id, count);
@@ -403,7 +431,7 @@
     function dispatch(tick) {
       for (const o of outbox) {
         if (o.done || o.nextAt > tick) continue;
-        const r = provider(o.effect, o.effect.id, tick);
+        const r = provider(o.effect, broken2 === "idempotency-key" ? null : o.effect.id, tick);
         o.attempts++;
         const retry = o.attempts > 1;
         if (!r.executed) {
@@ -421,7 +449,7 @@
       }
     }
     function feed(tick, ev, actor) {
-      const r = guarded ? handleGuarded(order, ev) : handleNaive(order, ev);
+      const r = guarded ? handleGuarded(order, ev, broken2) : handleNaive(order, ev);
       const prev = order.state;
       order = r.order;
       for (const note of r.notes) {
@@ -453,8 +481,9 @@
           callNaive(it.effect, it.tick, it.attempt);
           break;
         case "reconcile": {
-          if (order.pending && seenKeys.has(order.pending.key)) {
-            const ev = { id: `recon:${order.pending.key}`, type: "refund_settled", key: order.pending.key, amount: order.pending.amount };
+          const recon = order.pending.find((p) => seenKeys.has(p.key));
+          if (recon) {
+            const ev = { id: `recon:${recon.key}`, type: "refund_settled", key: recon.key, amount: recon.amount };
             const before = timeline.length;
             feed(it.tick, ev, "reconcile");
             for (const t of timeline.slice(before)) {
@@ -465,7 +494,7 @@
               t.result = `Found refund ${ev.key} paid at the provider but never recorded; recorded it. ${t.result}`;
             }
             guards.add("reconcile");
-          } else if (order.pending) {
+          } else if (order.pending.length) {
             for (const o of outbox) if (!o.done) o.nextAt = it.tick;
             push({ tick: it.tick, kind: "dispatch" });
             log(it.tick, "reconcile", "Reconciliation job compares books with provider ledger", "Refund still unpaid; pushed it back through the outbox", "guard", "reconcile");
@@ -486,7 +515,7 @@
     }
     const violations = checkInvariants({ execs, truth, chargebackLoss, transitions, order });
     const verdict = judge({ violations, order, execs, refundsPaid, truth, chargebackLoss, sc });
-    return { mode, scenarioId: sc.id, timeline, order, execs, capturedTruth: truth, refundsPaid, chargebackLoss, violations, verdict, guards: [...guards], rawEvents };
+    return { mode, scenarioId: sc.id, broken: broken2, timeline, order, execs, capturedTruth: truth, refundsPaid, chargebackLoss, violations, verdict, guards: [...guards], rawEvents };
   }
   function checkInvariants(a) {
     const v = [];
@@ -514,12 +543,20 @@
     if (violations.some((x) => x.rule === "terminal-moved")) return { kind: "corrupt", lostCents: 0, headline: "A finished order was reopened" };
     if (violations.some((x) => x.rule === "duplicate-effect")) return { kind: "duplicate", lostCents: 0, headline: "Sent the customer duplicates" };
     const regressed = (order.state === "created" || order.state === "authorized") && a.truth > 0;
-    if (order.pending || order.parked.length > 0 || regressed)
-      return { kind: "stuck", lostCents: 0, headline: order.pending ? "Stuck: refund never confirmed" : "Stuck: order can't move forward" };
+    if (order.pending.length || order.parked.length > 0 || regressed)
+      return { kind: "stuck", lostCents: 0, headline: order.pending.length ? "Stuck: refund never confirmed" : "Stuck: order can't move forward" };
     const paid = a.refundsPaid;
     return { kind: "ok", lostCents: 0, headline: paid > 0 ? `Correct: ${usd(paid)} refunded once` : "Correct: no money moved wrongly" };
   }
-  var runBoth = (sc) => ({ naive: run(sc, "naive"), guarded: run(sc, "guarded") });
+  var runBoth = (sc, broken2 = null) => ({ naive: run(sc, "naive"), guarded: run(sc, "guarded", broken2) });
+  function impact(broken2, scenarios) {
+    const out = [];
+    for (const sc of scenarios) {
+      const g = run(sc, "guarded", broken2);
+      if (g.verdict.kind !== "ok") out.push({ id: sc.id, title: sc.title, headline: g.verdict.headline, lostCents: g.verdict.lostCents, kind: g.verdict.kind });
+    }
+    return out;
+  }
 
   // src/guards.ts
   var GUARD_INFO = {
@@ -540,6 +577,15 @@
     "evidence": { name: "Dispute evidence", plain: "If a refund was already issued, that is sent to the card network so the dispute only takes the remainder." },
     "reconcile": { name: "Reconciliation", plain: "A scheduled job compares our books with the provider's ledger and repairs any difference." }
   };
+  var BREAKABLES = [
+    { id: "refund-cap", name: "Refund cap" },
+    { id: "one-in-flight", name: "One refund at a time" },
+    { id: "terminal", name: "Finished stays finished" },
+    { id: "idempotency-key", name: "Idempotency key" },
+    { id: "hold-early", name: "Hold until ready" },
+    { id: "reconcile", name: "Reconciliation" },
+    { id: "evidence", name: "Dispute evidence" }
+  ];
 
   // src/ui.ts
   var $ = (id) => document.getElementById(id);
@@ -553,31 +599,61 @@
   }
   var current = SCENARIOS[0];
   var shown = current;
+  var broken = null;
   var timer;
   var results;
+  var hits = [];
   var TAG = { guard: "\u2713 Guard", harm: "\u2715 Problem", ok: "", info: "" };
+  var stateName = (s) => s.replaceAll("_", " ");
+  var brokenName = () => BREAKABLES.find((b) => b.id === broken)?.name ?? "a guard";
+  function selectScenario(id, resetSeed = true) {
+    const s = SCENARIOS.find((x) => x.id === id);
+    if (!s) return;
+    current = s;
+    if (resetSeed) {
+      shown = s;
+      clearSeed();
+    } else shown = shown.id === s.id && shown !== s ? shown : s;
+    const sel = $("sc-select");
+    if (sel.value !== id) sel.value = id;
+    for (const r of document.querySelectorAll("input[name=scenario]")) r.checked = r.value === id;
+    render();
+  }
   function buildPicker() {
+    const sel = $("sc-select");
+    for (const s of SCENARIOS) sel.append(el("option", { text: s.title, attrs: { value: s.id } }));
+    sel.value = current.id;
+    sel.addEventListener("change", () => selectScenario(sel.value));
     const box = el("div", { class: "opts" });
     SCENARIOS.forEach((s, i) => {
       const id = `sc-${s.id}`;
       const input = el("input", { attrs: { type: "radio", name: "scenario", id, value: s.id } });
       if (i === 0) input.checked = true;
-      input.addEventListener("change", () => {
-        current = s;
-        shown = s;
-        clearSeed();
-        render();
-      });
+      input.addEventListener("change", () => selectScenario(s.id));
       box.append(el("div", { class: "opt" }, [input, el("label", { text: s.title, attrs: { for: id } })]));
     });
     $("picker").append(box);
+  }
+  function buildBreaker() {
+    const sel = $("break-sel");
+    sel.append(el("option", { text: "All guards on", attrs: { value: "" } }));
+    for (const b of BREAKABLES) sel.append(el("option", { text: b.name, attrs: { value: b.id } }));
+    sel.addEventListener("change", () => {
+      broken = sel.value || null;
+      render();
+    });
+    $("break-go").addEventListener("click", () => {
+      const first = hits.find((h) => h.id !== shown.id) ?? hits[0];
+      if (first) selectScenario(first.id, true);
+    });
   }
   function card(r, title) {
     const good = r.verdict.kind === "ok";
     const c = el("article", { class: `card ${good ? "good" : "bad"}` });
     c.append(el("h3", { text: title }));
     c.append(el("p", { class: "verdict", text: `${good ? "\u2713" : "\u2715"} ${r.verdict.headline}` }));
-    const stateNote = r.order.pending ? `Still waiting on refund ${r.order.pending.key}.` : `Order ends as \u201C${r.order.state.replace("_", " ")}\u201D.`;
+    const wait = r.order.pending[0];
+    const stateNote = wait ? `Still waiting on refund ${wait.key}.` : `Order ends as \u201C${stateName(r.order.state)}\u201D.`;
     c.append(el("p", { class: "facts", text: `Customer was charged ${usd(r.capturedTruth)}. Money paid out: ${usd(r.refundsPaid + r.chargebackLoss)}. ${stateNote}` }));
     return c;
   }
@@ -591,7 +667,11 @@
   }
   function item(t) {
     const li = el("li", { class: t.verdict, attrs: { "data-tick": String(t.tick) } });
-    li.append(el("span", { class: "t", text: `t=${t.tick} \xB7 ${t.actor} \xB7 state: ${t.state.replace("_", " ")}` }));
+    const meta = el("span", { class: "t" });
+    meta.append(`t=${t.tick} \xB7 `);
+    meta.append(el("span", { class: "who", text: t.who }));
+    meta.append(` \xB7 state: ${stateName(t.state)}`);
+    li.append(meta);
     li.append(el("span", { class: "e", text: t.event }));
     const r = el("span", { class: "r" });
     if (TAG[t.verdict]) r.append(el("span", { class: "tag", text: TAG[t.verdict] }));
@@ -599,19 +679,47 @@
     li.append(r);
     return li;
   }
+  function failPhrase(h) {
+    if (h.lostCents > 0) return `pays out ${usd(h.lostCents)} too much`;
+    if (h.kind === "stuck") return "gets stuck: " + h.headline.replace(/^Stuck: /, "");
+    if (h.kind === "corrupt") return "reopens a finished order";
+    return h.headline.toLowerCase();
+  }
+  function breakCopy() {
+    if (!broken) return { text: "", suggest: false };
+    const here = hits.find((h) => h.id === shown.id);
+    const others = hits.filter((h) => h.id !== shown.id);
+    if (here) {
+      const extra = others.length ? ` Also fails: ${others.map((h) => `\u201C${h.title}\u201D (${failPhrase(h)})`).join("; ")}.` : "";
+      return { text: `${brokenName()} is off. This story now ${failPhrase(here)}.${extra}`, suggest: others.length > 0 };
+    }
+    if (hits.length) {
+      const list = hits.map((h) => `\u201C${h.title}\u201D (${failPhrase(h)})`).join("; ");
+      return { text: `${brokenName()} is off. This story still holds. It is what fails ${list}.`, suggest: true };
+    }
+    return { text: `${brokenName()} is off. Every scripted story still holds.`, suggest: false };
+  }
+  function renderBreak() {
+    hits = broken ? impact(broken, SCENARIOS) : [];
+    const { text, suggest } = breakCopy();
+    const out = $("break-out");
+    out.textContent = text;
+    const go = $("break-go");
+    go.hidden = !suggest;
+  }
   function render() {
     stop();
-    results = runBoth(shown);
-    const h = $("sum-h");
-    h.textContent = shown.blurb;
-    const cards = $("cards");
-    cards.replaceChildren(card(results.naive, "Naive state machine"), card(results.guarded, "Guarded state machine"));
-    const cols = $("cols");
-    cols.replaceChildren(timelineCol(results.naive, "Naive"), timelineCol(results.guarded, "Guarded"));
+    results = runBoth(shown, broken);
+    $("sum-h").textContent = shown.blurb;
+    const guardedTitle = broken ? `Guarded state machine, ${brokenName().toLowerCase()} off` : "Guarded state machine";
+    $("cards").replaceChildren(card(results.naive, "Naive state machine"), card(results.guarded, guardedTitle));
+    $("cols").replaceChildren(timelineCol(results.naive, "Naive"), timelineCol(results.guarded, "Guarded"));
     $("status").textContent = "";
+    renderBreak();
     renderMethod();
     $("raw-body").textContent = JSON.stringify({
       scenario: shown.id,
+      broken,
       faults: shown.faults,
       arrivals: shown.arrivals,
       naive: { providerExecutions: results.naive.execs, finalOrder: results.naive.order },
@@ -653,7 +761,8 @@
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const finish = () => {
       stop();
-      $("status").textContent = `Replay finished. Naive: ${results.naive.verdict.headline}. Guarded: ${results.guarded.verdict.headline}.`;
+      const extra = broken && results.guarded.verdict.kind !== "ok" ? ` With ${brokenName().toLowerCase()} off, the guarded machine no longer holds.` : "";
+      $("status").textContent = `Replay finished. Naive: ${results.naive.verdict.headline}. Guarded: ${results.guarded.verdict.headline}.${extra}`;
     };
     if (reduce) {
       showAll();
@@ -682,6 +791,7 @@
     $("seed-out").textContent = `Seed ${n}: guarded broke ${g.violations.length} rules; naive broke ${nv.violations.length}. Guarded: ${g.verdict.headline}. Naive: ${nv.verdict.headline}.`;
   }
   buildPicker();
+  buildBreaker();
   $("replay").addEventListener("click", replay);
   $("showall").addEventListener("click", showAll);
   $("seed-go").addEventListener("click", runSeed);

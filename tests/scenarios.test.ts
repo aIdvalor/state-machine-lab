@@ -26,7 +26,7 @@ for (const sc of SCENARIOS) {
     assert.equal(guarded.verdict.kind, "ok", guarded.verdict.headline);
     assert.deepEqual(guarded.violations, []);
     assert.ok(guarded.guards.includes(x.guard as never), `guard ${x.guard} fired: ${guarded.guards}`);
-    assert.equal(guarded.order.pending, null); assert.equal(guarded.order.parked.length, 0);
+    assert.equal(guarded.order.pending.length, 0); assert.equal(guarded.order.parked.length, 0);
   });
 }
 

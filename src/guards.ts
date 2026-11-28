@@ -1,4 +1,4 @@
-import type { GuardCode } from "./core.ts";
+import type { BrokenGuard, GuardCode } from "./core.ts";
 /** Plain-language names for each guard, used on the page's "How the guard works" panel. */
 export const GUARD_INFO: Record<GuardCode, { name: string; plain: string }> = {
   "dedupe-event":  { name: "Event ledger", plain: "Every webhook has an id. If we have seen it, we ignore it." },
@@ -18,3 +18,13 @@ export const GUARD_INFO: Record<GuardCode, { name: string; plain: string }> = {
   "evidence":      { name: "Dispute evidence", plain: "If a refund was already issued, that is sent to the card network so the dispute only takes the remainder." },
   "reconcile":     { name: "Reconciliation", plain: "A scheduled job compares our books with the provider's ledger and repairs any difference." },
 };
+
+export const BREAKABLES: { id: BrokenGuard; name: string }[] = [
+  { id: "refund-cap", name: "Refund cap" },
+  { id: "one-in-flight", name: "One refund at a time" },
+  { id: "terminal", name: "Finished stays finished" },
+  { id: "idempotency-key", name: "Idempotency key" },
+  { id: "hold-early", name: "Hold until ready" },
+  { id: "reconcile", name: "Reconciliation" },
+  { id: "evidence", name: "Dispute evidence" },
+];

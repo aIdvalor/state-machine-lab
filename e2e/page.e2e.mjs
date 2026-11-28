@@ -21,6 +21,11 @@ async function axe(p, label) {
   ok(r.length === 0, `axe ${label}:\n  ${r.join("\n  ")}`);
 }
 
+async function pickScenario(p, name, id) {
+  if (name === "mobile") await p.selectOption("#sc-select", id);
+  else await p.click(`label[for=sc-${id}]`);
+}
+
 for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 } }], ["mobile", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
   const ctx = await b.newContext({ deviceScaleFactor: 2, ...opts });
   await ctx.route("**/*", r => { const u = r.request().url(); if (u.startsWith(origin + "/") || /^(data|blob):/.test(u)) return r.continue(); external.push(`${name}: ${u}`); return r.abort(); });
@@ -30,17 +35,24 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   p.on("console", m => { if (/Content Security Policy|Refused to/i.test(m.text()) || m.type() === "error") csp.push(`${name}: ${m.text()}`); });
   await p.goto(url, { waitUntil: "networkidle" });
   ok((await p.locator("h1").count()) === 1, "one h1");
+  ok((await p.locator("#sc-select option").count()) === 8, "8 scenario options");
   ok((await p.locator("input[name=scenario]").count()) === 8, "8 scenario radios");
+  const selectVisible = await p.locator("#sc-select").evaluate(el => getComputedStyle(el).display !== "none");
+  const radiosVisible = await p.locator(".opts").evaluate(el => getComputedStyle(el).display !== "none");
+  if (name === "mobile") { ok(selectVisible && !radiosVisible, "mobile uses the compact select, not stacked radios"); }
+  else { ok(!selectVisible && radiosVisible, "desktop uses the radio grid, not the select"); }
   ok(/loses money|doesn't/.test(await p.textContent("h1")), "headline");
   ok(/Naive/.test(await p.textContent("#cards")) && /Guarded/.test(await p.textContent("#cards")), "both cards");
+  ok((await p.locator("#break-sel option").count()) === 8, "break-a-guard has all-on plus 7 guards");
   await axe(p, `${name} initial`);
   await p.screenshot({ path: `${OUT}/lab-${name}-summary.png`, fullPage: name === "desktop" });
 
-  // pick a scenario by keyboard-accessible label, replay, check timeline
-  await p.click("label[for=sc-refund-vs-chargeback]");
+  // pick a scenario, replay, check timeline and who-is-acting labels
+  await pickScenario(p, name, "refund-vs-chargeback");
   ok(/refunded in full/.test(await p.textContent("#sum-h")), "summary follows selection");
   ok(/Paid out \$100 too much/.test(await p.textContent("#cards")), "naive loses $100");
   ok(/Correct: \$100 refunded once/.test(await p.textContent("#cards")), "guarded correct");
+  ok(/Payment provider/.test(await p.textContent("#cols")) && /Customer/.test(await p.textContent("#cols")) && /Agent/.test(await p.textContent("#cols")), "timeline names who is acting");
   await p.click("#replay");
   await p.waitForFunction(() => /Replay finished/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
   ok(await p.locator("ol.tl li:not([hidden])").count() > 6, "timeline revealed after replay");
@@ -50,7 +62,29 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   await axe(p, `${name} after replay`);
   await p.screenshot({ path: `${OUT}/lab-${name}-timeline.png`, fullPage: name === "desktop" });
 
-  // disclosure panels + seed
+  // break a guard: refund cap, on a story that still holds, then jump to the one that fails
+  await p.selectOption("#break-sel", "refund-cap");
+  ok(/Refund cap is off/.test(await p.textContent("#break-out")), "status says the cap is off");
+  ok(/still holds/.test(await p.textContent("#break-out")) && /Partial capture/.test(await p.textContent("#break-out")), "points at the story that fails");
+  ok(/\$40 too much/.test(await p.textContent("#break-out")), "says by how much");
+  ok(await p.locator("#break-go").isVisible(), "Open that story is available");
+  await p.click("#break-go");
+  ok(/Only \$60 of a \$100/.test(await p.textContent("#sum-h")), "jumps to partial capture");
+  ok(/Paid out \$40 too much/.test(await p.textContent("#cards")), "guarded now loses $40");
+  ok(/refund cap off/.test(await p.textContent("#cards")), "guarded card is labelled as cap off");
+  if (name === "desktop") await p.screenshot({ path: `${OUT}/lab-desktop-break.png`, fullPage: true });
+  if (name === "mobile") await p.screenshot({ path: `${OUT}/lab-mobile-break.png`, fullPage: true });
+  await p.selectOption("#break-sel", "");
+  ok(/Correct: no money moved wrongly/.test(await p.textContent("#cards")), "all guards on: guarded holds again");
+  ok(!(await p.textContent("#break-out")), "status clears when all guards are on");
+
+  // disclosure panels + seed + how-it-works
+  await pickScenario(p, name, "refund-vs-chargeback");
+  await p.click("#why summary");
+  const why = await p.textContent("#why-body");
+  ok(/idempotency key/.test(why) && /outbox/.test(why) && /reconciliation/.test(why), "how-it-works names the method");
+  const paras = await p.locator("#why-body p").count();
+  ok(paras >= 5 && paras <= 7, `how-it-works is 5–7 sentences (got ${paras})`);
   await p.click("#how summary"); ok(/Dispute evidence/.test(await p.textContent("#how-body")), "method lists guards that fired");
   await p.click("#inv summary"); ok(/✕ broken/.test(await p.textContent("#inv-body")), "invariants show naive broken");
   await p.click("#seed summary"); await p.fill("#seed-n", "7"); await p.click("#seed-go");

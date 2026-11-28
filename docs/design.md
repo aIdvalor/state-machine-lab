@@ -74,5 +74,7 @@ Guards in the guarded handler (each shows up by name on the page when it fires):
 - The event-id ledger is a first line of defence; state guards and keys would also catch most replays. It is kept as defence in depth and has its own test.
 - This is a teaching model, not a production payments library.
 
+The page also has a "Break a guard" control. Switching one protection off (refund cap, one-in-flight, terminal states, idempotency key, hold-until-ready, reconciliation, or dispute evidence) replays the same story and shows which one now fails, and by how much. Other guards stay on, so layered defences are visible: for example, turning off "finished stays finished" reopens the order, but the refund cap still stops a second payout.
+
 ## Next slice
-Polish the page (compact picker on phones, clearer "who is acting" labels), a "break a guard" toggle that switches individual guards off to show which scenario then fails, and a short written walkthrough of the method.
+A "break a guard" walkthrough clip, any leftover page polish, and a decision with Vlad on when this goes public and who reviews it first.
