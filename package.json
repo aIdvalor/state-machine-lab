@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
+    "chart": "python3 scripts/chart.py && node scripts/render-chart.mjs",
     "build": "node scripts/build.mjs",
     "e2e": "node e2e/page.e2e.mjs",
     "scan": "gitleaks detect --no-banner --redact -v"

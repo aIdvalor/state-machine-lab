@@ -127,6 +127,13 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   await p.click("#why summary");
   const why = await p.textContent("#why-body");
   ok(/idempotency key/.test(why) && /outbox/.test(why) && /reconciliation/.test(why), "how-it-works names the method");
+  ok((await p.locator("#failures-grid img:visible").count()) === 1, "one failures chart visible");
+  const chart = p.locator("#failures-grid img:visible");
+  const alt = await chart.getAttribute("alt");
+  ok(/loses \$84/.test(alt) && /1,019 of 1,500/.test(alt) && /correct in all eight/.test(alt), "chart alt uses real numbers");
+  const src = await chart.getAttribute("src");
+  if (name === "mobile") ok(/failures-grid-narrow\.svg$/.test(src), "mobile uses the narrow chart");
+  else ok(/failures-grid\.svg$/.test(src), "desktop uses the wide chart");
   const paras = await p.locator("#why-body p").count();
   ok(paras >= 5 && paras <= 7, `how-it-works is 5–7 sentences (got ${paras})`);
   await p.click("#how summary"); ok(/Dispute evidence/.test(await p.textContent("#how-body")), "method lists guards that fired");

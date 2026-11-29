@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" id="failures-grid-narrow" width="390" height="564" viewBox="0 0 390 564" role="img" aria-labelledby="failures-grid-narrow-title failures-grid-narrow-desc">
+<title id="failures-grid-narrow-title">A simple order system loses money in 6 of 8 real failures. The guarded one loses none.</title>
+<desc id="failures-grid-narrow-desc">A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.</desc>
+<rect width="390" height="564" fill="#ffffff"/>
+<text x="16" y="36" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="700" fill="#27272a" text-anchor="start"><tspan x="16" y="36">A simple order system loses</tspan><tspan x="16" dy="25">money in 6 of 8 real</tspan><tspan x="16" dy="25">failures. The guarded one</tspan><tspan x="16" dy="25">loses none.</tspan></text>
+<rect x="16" y="129" width="358" height="64" fill="#f4f4f5"/>
+<rect x="16" y="129" width="358" height="152" fill="none" stroke="#d4d4d8" stroke-width="1"/>
+<line x1="16" y1="193" x2="374" y2="193" stroke="#d4d4d8" stroke-width="1"/>
+<line x1="16" y1="237" x2="374" y2="237" stroke="#d4d4d8" stroke-width="1"/>
+<line x1="86" y1="129" x2="86" y2="281" stroke="#d4d4d8" stroke-width="1"/>
+<text x="22" y="219.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="700" fill="#27272a" text-anchor="start"><tspan x="22" y="219.0">Naive</tspan></text>
+<text x="22" y="263.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="700" fill="#27272a" text-anchor="start"><tspan x="22" y="263.0">Guarded</tspan></text>
+<text x="122.0" y="162.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="122.0" y="162.0">Duplicate</tspan><tspan x="122.0" dy="14">webhooks</tspan></text>
+<text x="122.0" y="220.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="122.0" y="220.6">$84</tspan></text>
+<text x="122.0" y="264.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="122.0" y="264.6">correct</tspan></text>
+<line x1="158.0" y1="129" x2="158.0" y2="281" stroke="#d4d4d8" stroke-width="1"/>
+<text x="194.0" y="162.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="194.0" y="162.0">Events out</tspan><tspan x="194.0" dy="14">of order</tspan></text>
+<text x="194.0" y="220.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="194.0" y="220.6">stuck</tspan></text>
+<text x="194.0" y="264.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="194.0" y="264.6">correct</tspan></text>
+<line x1="230.0" y1="129" x2="230.0" y2="281" stroke="#d4d4d8" stroke-width="1"/>
+<text x="266.0" y="162.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="266.0" y="162.0">Timeout,</tspan><tspan x="266.0" dy="14">then retry</tspan></text>
+<text x="266.0" y="220.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="266.0" y="220.6">$42</tspan></text>
+<text x="266.0" y="264.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="266.0" y="264.6">correct</tspan></text>
+<line x1="302.0" y1="129" x2="302.0" y2="281" stroke="#d4d4d8" stroke-width="1"/>
+<text x="338.0" y="148.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="338.0" y="148.0">Settlement</tspan><tspan x="338.0" dy="14">webhook</tspan><tspan x="338.0" dy="14">never</tspan><tspan x="338.0" dy="14">arrives</tspan></text>
+<text x="338.0" y="220.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="338.0" y="220.6">stuck</tspan></text>
+<text x="338.0" y="264.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="338.0" y="264.6">correct</tspan></text>
+<rect x="16" y="297" width="358" height="64" fill="#f4f4f5"/>
+<rect x="16" y="297" width="358" height="152" fill="none" stroke="#d4d4d8" stroke-width="1"/>
+<line x1="16" y1="361" x2="374" y2="361" stroke="#d4d4d8" stroke-width="1"/>
+<line x1="16" y1="405" x2="374" y2="405" stroke="#d4d4d8" stroke-width="1"/>
+<line x1="86" y1="297" x2="86" y2="449" stroke="#d4d4d8" stroke-width="1"/>
+<text x="22" y="387.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="700" fill="#27272a" text-anchor="start"><tspan x="22" y="387.0">Naive</tspan></text>
+<text x="22" y="431.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="700" fill="#27272a" text-anchor="start"><tspan x="22" y="431.0">Guarded</tspan></text>
+<text x="122.0" y="323.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="122.0" y="323.0">Partial</tspan><tspan x="122.0" dy="14">capture,</tspan><tspan x="122.0" dy="14">full refund</tspan></text>
+<text x="122.0" y="388.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="122.0" y="388.6">$40</tspan></text>
+<text x="122.0" y="432.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="122.0" y="432.6">correct</tspan></text>
+<line x1="158.0" y1="297" x2="158.0" y2="449" stroke="#d4d4d8" stroke-width="1"/>
+<text x="194.0" y="323.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="194.0" y="323.0">Refund</tspan><tspan x="194.0" dy="14">races a</tspan><tspan x="194.0" dy="14">chargeback</tspan></text>
+<text x="194.0" y="388.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="194.0" y="388.6">$100</tspan></text>
+<text x="194.0" y="432.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="194.0" y="432.6">correct</tspan></text>
+<line x1="230.0" y1="297" x2="230.0" y2="449" stroke="#d4d4d8" stroke-width="1"/>
+<text x="266.0" y="316.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="266.0" y="316.0">Stale</tspan><tspan x="266.0" dy="14">webhook</tspan><tspan x="266.0" dy="14">after</tspan><tspan x="266.0" dy="14">refund</tspan></text>
+<text x="266.0" y="388.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="266.0" y="388.6">$100</tspan></text>
+<text x="266.0" y="432.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="266.0" y="432.6">correct</tspan></text>
+<line x1="302.0" y1="297" x2="302.0" y2="449" stroke="#d4d4d8" stroke-width="1"/>
+<text x="338.0" y="330.0" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="338.0" y="330.0">Two agents,</tspan><tspan x="338.0" dy="14">one order</tspan></text>
+<text x="338.0" y="388.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#9b1c1c" text-anchor="middle"><tspan x="338.0" y="388.6">$40</tspan></text>
+<text x="338.0" y="432.6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12.8" font-weight="600" fill="#52525b" text-anchor="middle"><tspan x="338.0" y="432.6">correct</tspan></text>
+<text x="16" y="469" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#52525b" text-anchor="start"><tspan x="16" y="469">Guarded held across 2,400 shuffled named</tspan><tspan x="16" dy="14">stories, 1,500 random order stories, and 3,000</tspan><tspan x="16" dy="14">random composed stories. Naive broke on 1,019 of</tspan><tspan x="16" dy="14">1,500 random stories.</tspan></text>
+<text x="16" y="537" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#52525b" text-anchor="start"><tspan x="16" y="537">Source: this lab's 8 scripted failure stories</tspan><tspan x="16" dy="14">and property tests. Simulated data.</tspan></text>
+</svg>

@@ -69,6 +69,10 @@
     <details id="why">
       <summary>How it works, and why it holds</summary>
       <div id="why-body">
+        <figure id="failures-grid" class="chart">
+          <img class="chart-wide" src="failures-grid.svg" width="1600" height="516" alt="A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.">
+          <img class="chart-narrow" src="failures-grid-narrow.svg" width="390" height="564" alt="A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.">
+        </figure>
         <p>Order and refund messages arrive more than once, and not always in the order they were sent.</p>
         <p>A naive state machine treats every message as a fresh command, so a retry can refund twice and a late webhook can reopen a finished order.</p>
         <p>The guarded design gives every refund an idempotency key that travels to the payment provider, so a retry returns the first result instead of paying again.</p>
