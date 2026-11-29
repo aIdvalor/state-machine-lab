@@ -66,17 +66,17 @@ Guards in the guarded handler (each shows up by name on the page when it fires):
 - **Guards make ordering irrelevant.** Each transition says exactly which state it is valid from. Too early means hold; too late or already done means ignore. Delivery order stops mattering.
 - **The outbox removes the gap between deciding and doing.** The state change and the intent to send money are recorded together. Delivery is retried until confirmed.
 - **Reconciliation is the safety net.** Even if every message is lost, comparing our books to the provider's ledger repairs the difference.
-- **Properties, not just examples.** The test suite runs the guarded machine through thousands of seeded interleavings (2,400 on the named scenarios, 1,500 random stories) and asserts all invariants every time. The same stories are run against the naive machine to prove the invariants can fail (it breaks one on about two thirds of random stories). Deliberately breaking individual guards makes the suite fail.
+- **Properties, not just examples.** The test suite runs the guarded machine through 2,400 seeded interleavings of the named stories, 1,500 random order stories, and 3,000 random composed stories (each also run with a seeded shuffle), and asserts all invariants every time. The same stories are run against the naive machine to prove the invariants can fail (it breaks 1,019 of the 1,500 random stories, and 463 of 600 composed stories). Deliberately breaking individual guards makes the suite fail.
 
 ## Honest limits
 - The provider and card network are simulated. Chargeback rules are simplified to one rule: evidence that a refund was already issued reduces what the network takes.
 - One order, one currency, no taxes, fees or multi-capture.
 - The event-id ledger is a first line of defence; state guards and keys would also catch most replays. It is kept as defence in depth and has its own test.
-- This is a teaching model, not a production payments library.
+- This is a teaching model of order and refund state, not a payments system. Not for production use.
 
 The page also has a "Break a guard" control. Switching one protection off (refund cap, one-in-flight, terminal states, idempotency key, hold-until-ready, reconciliation, or dispute evidence) replays the same story and shows which one now fails, and by how much. Other guards stay on, so layered defences are visible: for example, turning off "finished stays finished" reopens the order, but the refund cap still stops a second payout.
 
-**Build your own failure story.** The visitor picks 3 to 6 steps from a palette (refund requests, a second agent, a duplicate webhook, timeout and retry, lost confirmation, chargeback, stale webhook, early capture, partial capture). `compose()` turns the list into a scenario. The list is the whole input and lives in the URL hash (`#story=r100-dup-cb`). The parser accepts only known codes, so a shared link can't carry free text. Property tests run thousands of random compositions, plain and seeded-perturbed, against the invariants.
+**Build your own failure story.** The visitor picks 3 to 6 steps from a palette (refund requests, a second agent, a duplicate webhook, timeout and retry, lost confirmation, chargeback, stale webhook, early capture, partial capture). `compose()` turns the list into a scenario. The list is the whole input and lives in the URL hash (`#story=r100-dup-cb`). The parser accepts only known codes, so a shared link can't carry free text. Property tests run 3,000 random compositions, each plain and with a seeded shuffle, against the invariants.
 
 **Feedback.** A "Think this is wrong?" link opens a GitHub issue form (`.github/ISSUE_TEMPLATE/looks-wrong.yml`) on `aIdvalor/state-machine-lab`. The copy says plainly that the issue is public. Only the scenario name or story code is prefilled, and the visitor can edit it.
 

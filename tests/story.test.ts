@@ -17,7 +17,7 @@ test("hash round-trips and rejects anything that is not a valid story", () => {
 test("compose is deterministic and describes itself in plain words", () => {
   const a = compose(["r100", "cb", "stale"]), b = compose(["r100", "cb", "stale"]);
   assert.equal(JSON.stringify(a), JSON.stringify(b));
-  assert.match(describeStory(["r100", "cb", "stale"]), /^Your story: a \$100 payment, then a \$100 refund request/);
+  assert.match(describeStory(["r100", "cb", "stale"]), /^Your story: a \$100 order, then a \$100 refund request/);
 });
 
 test("a shared story reproduces the same result", () => {

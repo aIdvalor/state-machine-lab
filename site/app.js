@@ -625,7 +625,7 @@
   }
   function describeStory(codes) {
     const parts = codes.map((c) => BY_CODE.get(c).plain);
-    return `Your story: a $100 payment, then ${parts.join(", then ")}.`;
+    return `Your story: a $100 order, then ${parts.join(", then ")}.`;
   }
   function compose(codes) {
     const part = codes.includes("part"), early = codes.includes("early");
