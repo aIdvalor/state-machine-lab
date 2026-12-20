@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Transaction state-machine reliability lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap">
+  <p class="eyebrow">Reliability lab · simulated data</p>
+  <h1>When orders fail in messy ways, one design loses money and one doesn't.</h1>
+  <p class="lede">Pick a failure, press replay, and watch each system handle the same events.</p>
+</header>
+<main id="main" class="wrap">
+  <fieldset class="picker" id="picker">
+    <legend>Choose a failure</legend>
+    <label class="visually-hidden" for="sc-select">Choose a failure</label>
+    <select id="sc-select" class="pick-select"></select>
+  </fieldset>
+
+
+  <section aria-labelledby="cmp-h" id="composer" hidden>
+    <h2 id="cmp-h">Build your own failure story</h2>
+    <p class="muted" id="cmp-hint">A $100 order always happens first. Add 3 to 6 things that go wrong, in order.</p>
+    <div id="palette" role="group" aria-label="Things that can go wrong" aria-describedby="cmp-hint"></div>
+    <h3 class="seq-h" id="seq-h">Your story</h3>
+    <ol id="seq" aria-labelledby="seq-h"></ol>
+    <p id="seq-empty" class="muted">Nothing added yet.</p>
+    <div class="actions">
+      <button type="button" id="cmp-run" class="primary" disabled>Run my story</button>
+      <button type="button" id="cmp-edit" class="primary" hidden>Edit story</button>
+      <button type="button" id="cmp-clear">Clear</button>
+      <button type="button" id="cmp-copy" disabled>Copy link</button>
+    </div>
+    <p id="cmp-status" class="muted" role="status"></p>
+  </section>
+
+  <section aria-labelledby="sum-h" id="summary">
+    <h2 id="sum-h" tabindex="-1"></h2>
+    <div class="cards" id="cards"></div>
+  <fieldset class="breaker" id="breaker">
+    <legend>Break a guard</legend>
+    <p class="muted" id="break-hint">Disable one guard and replay. The original, with all guards on, stays beside a labeled fork so you can compare.</p>
+    <label class="visually-hidden" for="break-sel">Which guard to switch off</label>
+    <select id="break-sel" class="pick-select" aria-describedby="break-hint"></select>
+    <p id="break-out" role="status"></p>
+    <button type="button" id="break-go" hidden>Open that story</button>
+  </fieldset>
+  </section>
+
+  <section aria-labelledby="tl-h" id="timeline">
+    <div class="tl-head">
+      <h2 id="tl-h">Timeline</h2>
+      <div class="actions">
+        <button type="button" id="replay" class="primary">Replay</button>
+        <button type="button" id="showall">Show all steps</button>
+      </div>
+    </div>
+    <p id="status" class="muted" role="status"></p>
+
+    <div class="scrubber" role="group" aria-labelledby="scrub-h">
+      <div class="scrub-row">
+        <button type="button" id="prev" aria-label="Previous step">‹ Prev</button>
+        <label class="visually-hidden" for="scrub-range" id="scrub-h">Step through the timeline</label>
+        <input type="range" id="scrub-range" min="0" max="0" value="0" step="1">
+        <button type="button" id="next" aria-label="Next step">Next ›</button>
+        <span id="step-label" class="step-label"></span>
+      </div>
+      <ol id="scrub" class="scrub" aria-label="Steps"></ol>
+    </div>
+
+    <p id="step-note" class="step-note" role="status" hidden></p>
+
+    <div class="lanes" id="lanes"></div>
+
+    <details id="history-d" class="history-d"><summary>Full timeline so far</summary><div id="history" class="history"></div></details>
+
+    <p class="feedback"><a id="fb-link" href="https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml" target="_blank" rel="noopener noreferrer">Think this is wrong? Tell me.</a>
+      <span class="muted">Opens a public GitHub issue. The scenario name is prefilled and you can edit it before you submit. Nothing is sent from this page.</span></p>
+  </section>
+
+  <section aria-label="Method">
+    <details id="why">
+      <summary>How it works, and why it holds</summary>
+      <div id="why-body">
+        <figure id="failures-grid" class="chart">
+          <img class="chart-wide" src="failures-grid.svg" width="1600" height="516" alt="A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.">
+          <img class="chart-narrow" src="failures-grid-narrow.svg" width="390" height="564" alt="A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.">
+        </figure>
+        <p>Order and refund messages arrive more than once, and not always in the order they were sent.</p>
+        <p>A naive state machine treats every message as a fresh command, so a retry can refund twice and a late webhook can reopen a finished order.</p>
+        <p>The guarded design gives every refund an idempotency key that travels to the payment provider, so a retry returns the first result instead of paying again.</p>
+        <p>Each step is only allowed from certain states: events that arrive too early are held, events that arrive too late are ignored, and a finished order never moves.</p>
+        <p>Every refund decision goes into an outbox and is retried until the provider confirms, so a timeout cannot hide a payout that already happened.</p>
+        <p>A reconciliation job later compares our books with the provider’s ledger, which repairs the case where the confirmation never arrives.</p>
+        <p>Three rules are checked on every run, including 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories: never pay out more than was captured, never repeat a side effect, and never reopen a finished order.</p>
+      </div>
+    </details>
+    <details id="how"><summary>How the guarded version stays correct</summary><div id="how-body"></div></details>
+    <details id="inv"><summary>Invariants checked on every run</summary><div id="inv-body"></div></details>
+    <details id="seed"><summary>Try a seeded bad day</summary>
+      <p class="muted">Same story, different delivery order, duplicates and lost confirmations. The same seed always gives the same day.</p>
+      <div class="seedrow">
+        <label for="seed-n">Seed</label>
+        <input id="seed-n" type="number" min="1" max="999999" value="7" inputmode="numeric">
+        <button type="button" id="seed-go">Run seed</button>
+        <button type="button" id="seed-reset">Back to the scripted story</button>
+      </div>
+      <p id="seed-out" class="muted" role="status"></p>
+    </details>
+    <details id="raw"><summary>Raw events</summary><pre id="raw-body" tabindex="0"></pre></details>
+  </section>
+</main>
+<footer class="wrap muted">All data here is simulated. Nothing leaves your browser: no network calls, no model calls.</footer>
+<script src="app.js"></script>
+</body>
+</html>
