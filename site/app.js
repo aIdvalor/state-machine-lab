@@ -692,11 +692,23 @@
     return ticks.map((tick) => ({ tick, cells: lanes2.map((l) => l.timeline.filter((t) => t.tick === tick)) }));
   }
   var name = (s) => s.replaceAll("_", " ");
+  var MOVE = /Moved ([a-z_]+) → ([a-z_]+)/;
+  var STAYS = /state stays ([a-z_]+)/;
+  function afterState(tl, i) {
+    const m = MOVE.exec(tl[i].result);
+    if (m) return m[2];
+    const s = STAYS.exec(tl[i].result);
+    if (s) return s[1];
+    return tl[i].state;
+  }
   function beforeState(tl, i) {
+    const t = tl[i];
+    const m = MOVE.exec(t.result);
+    if (m) return m[1];
+    const s = STAYS.exec(t.result);
+    if (s) return s[1];
     if (i === 0) return "created";
-    const m = /Moved [a-z_]+ → ([a-z_]+)/.exec(tl[i].result);
-    if (/^Released from hold\./.test(tl[i].result) && m) return m[1];
-    return tl[i - 1].state;
+    return afterState(tl, i - 1);
   }
   function outcomeOf(t) {
     if (t.code === "parked" || /^Arrived before|^Nothing captured yet; held/.test(t.result)) return "Held";
@@ -706,7 +718,7 @@
   }
   function previewOf(tl, i) {
     const t = tl[i];
-    return { before: name(beforeState(tl, i)), proposed: t.event, outcome: outcomeOf(t), after: name(t.state), guard: t.code, problem: t.verdict === "harm" };
+    return { before: name(beforeState(tl, i)), proposed: t.event, outcome: outcomeOf(t), after: name(afterState(tl, i)), guard: t.code, problem: t.verdict === "harm" };
   }
   var sig = (xs) => xs.map((x) => `${x.event}|${x.result}|${x.state}`).join(";");
   function firstDifference(steps2, a, b) {
@@ -936,7 +948,7 @@
     box.append(r);
     const line = el("p", { class: `preview ${pv.outcome.toLowerCase()}${pv.problem ? " problem" : ""}`, attrs: { "data-lane": lane.id } });
     line.append(el("span", { class: "pv-k", text: "Before" }), ` ${pv.before} \u2192 `, el("span", { class: "pv-k", text: "Proposed" }), ` ${pv.proposed} \u2192 `);
-    line.append(el("strong", { class: "pv-out", text: `${OUTCOME_MARK[pv.outcome]} ${pv.outcome}${pv.problem ? ", and it cost money or broke a rule" : ""}` }));
+    line.append(el("strong", { class: "pv-out", text: pv.problem ? "\u2715 Ran unguarded \u2014 broke a rule" : `${OUTCOME_MARK[pv.outcome]} ${pv.outcome}` }));
     line.append(el("span", { class: "pv-after", text: ` \xB7 ends ${pv.after}` }));
     box.append(line);
     void stepIdx;
@@ -981,7 +993,7 @@
     range.max = String(Math.max(0, steps.length - 1));
     range.value = String(active);
     range.setAttribute("aria-valuetext", st ? `Step ${active + 1} of ${steps.length}, time ${st.tick}` : "No steps");
-    $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length} \xB7 t=${st.tick}` : "";
+    $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length}` : "";
     $("prev").disabled = active <= 0;
     $("next").disabled = active >= steps.length - 1;
     const grid = $("lanes");

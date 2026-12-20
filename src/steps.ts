@@ -15,12 +15,28 @@ export function alignSteps(lanes: Lane[]): Step[] {
 
 const name = (s: string) => s.replaceAll("_", " ");
 
-/** State just before record `i` in a lane. Released held events are logged right after the event that released them. */
+const MOVE = /Moved ([a-z_]+) → ([a-z_]+)/;
+const STAYS = /state stays ([a-z_]+)/;
+
+/**
+ * The state a record itself ends in, read from its own text. A record's stored `state` is the
+ * state after everything in that delivery, so when a held event is released in the same
+ * delivery, the releasing record (e.g. "Moved created → authorized") would otherwise show
+ * the later state ("captured").
+ */
+export function afterState(tl: TimelineEntry[], i: number): string {
+  const m = MOVE.exec(tl[i]!.result); if (m) return m[2]!;
+  const s = STAYS.exec(tl[i]!.result); if (s) return s[1]!;
+  return tl[i]!.state;
+}
+
+/** State just before record `i`, read from the record's own transition when it names one. */
 export function beforeState(tl: TimelineEntry[], i: number): string {
+  const t = tl[i]!;
+  const m = MOVE.exec(t.result); if (m) return m[1]!;
+  const s = STAYS.exec(t.result); if (s) return s[1]!;
   if (i === 0) return "created";
-  const m = /Moved [a-z_]+ → ([a-z_]+)/.exec(tl[i]!.result);
-  if (/^Released from hold\./.test(tl[i]!.result) && m) return m[1]!;
-  return tl[i - 1]!.state;
+  return afterState(tl, i - 1);
 }
 
 export type Outcome = "Allowed" | "Blocked" | "Held";
@@ -34,7 +50,7 @@ export function outcomeOf(t: TimelineEntry): Outcome {
 export interface Preview { before: string; proposed: string; outcome: Outcome; after: string; guard?: GuardCode; problem: boolean }
 export function previewOf(tl: TimelineEntry[], i: number): Preview {
   const t = tl[i]!;
-  return { before: name(beforeState(tl, i)), proposed: t.event, outcome: outcomeOf(t), after: name(t.state), guard: t.code, problem: t.verdict === "harm" };
+  return { before: name(beforeState(tl, i)), proposed: t.event, outcome: outcomeOf(t), after: name(afterState(tl, i)), guard: t.code, problem: t.verdict === "harm" };
 }
 
 const sig = (xs: TimelineEntry[]) => xs.map(x => `${x.event}|${x.result}|${x.state}`).join(";");

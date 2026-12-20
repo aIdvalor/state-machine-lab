@@ -174,7 +174,7 @@ function record(t: TimelineEntry, lane: Lane, stepIdx: number): HTMLElement {
   box.append(r);
   const line = el("p", { class: `preview ${pv.outcome.toLowerCase()}${pv.problem ? " problem" : ""}`, attrs: { "data-lane": lane.id } });
   line.append(el("span", { class: "pv-k", text: "Before" }), ` ${pv.before} → `, el("span", { class: "pv-k", text: "Proposed" }), ` ${pv.proposed} → `);
-  line.append(el("strong", { class: "pv-out", text: `${OUTCOME_MARK[pv.outcome]} ${pv.outcome}${pv.problem ? ", and it cost money or broke a rule" : ""}` }));
+  line.append(el("strong", { class: "pv-out", text: pv.problem ? "✕ Ran unguarded — broke a rule" : `${OUTCOME_MARK[pv.outcome]} ${pv.outcome}` }));
   line.append(el("span", { class: "pv-after", text: ` · ends ${pv.after}` }));
   box.append(line);
   void stepIdx;
@@ -209,7 +209,7 @@ function renderStep() {
   const range = $("scrub-range") as HTMLInputElement;
   range.max = String(Math.max(0, steps.length - 1)); range.value = String(active);
   range.setAttribute("aria-valuetext", st ? `Step ${active + 1} of ${steps.length}, time ${st.tick}` : "No steps");
-  $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length} · t=${st.tick}` : "";
+  $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length}` : "";
   ($("prev") as HTMLButtonElement).disabled = active <= 0;
   ($("next") as HTMLButtonElement).disabled = active >= steps.length - 1;
 
