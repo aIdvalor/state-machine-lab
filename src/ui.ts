@@ -33,7 +33,7 @@ let story: string[] = [];
 let custom = false;   // "Build your own" mode
 let ran = false;      // a custom story has been run
 const FB = "https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml";
-const CUSTOM_LABEL = "Build your own failure story";
+const CUSTOM_LABEL = "Build your own failure scenario";
 
 const stateName = (s: string) => s.replaceAll("_", " ");
 const brokenName = () => BREAKABLES.find(b => b.id === broken)?.name ?? "a guard";
@@ -350,7 +350,7 @@ function breakCopy(): { text: string; suggest: boolean } {
     const list = hits.map(h => `“${h.title}” (${failPhrase(h)})`).join("; ");
     return { text: `${brokenName()} is off. This run still holds. It is what fails ${list}.`, suggest: true };
   }
-  return { text: `${brokenName()} is off. Every scripted story still holds.`, suggest: false };
+  return { text: `${brokenName()} is off. Every scripted scenario still holds.`, suggest: false };
 }
 
 function renderBreak() {

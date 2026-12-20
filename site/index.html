@@ -13,7 +13,7 @@
 <header class="wrap">
   <p class="eyebrow">Reliability lab · simulated data</p>
   <h1>When orders fail in messy ways, one design loses money and one doesn't.</h1>
-  <p class="lede">Pick a failure, press replay, and watch each system handle the same events.</p>
+  <p class="lede">Like a busy diner kitchen: when payment receipts arrive twice, late, or out of order, a rookie checkout can refund $100 on a $60 pair of shoes. Pick a failure and watch a rookie checkout and a disciplined one face the same bad day, then flip one safety switch off to watch a $40 loss appear.</p>
 </header>
 <main id="main" class="wrap">
   <fieldset class="picker" id="picker">
@@ -24,15 +24,15 @@
 
 
   <section aria-labelledby="cmp-h" id="composer" hidden>
-    <h2 id="cmp-h">Build your own failure story</h2>
+    <h2 id="cmp-h">Build your own failure scenario</h2>
     <p class="muted" id="cmp-hint">A $100 order always happens first. Add 3 to 6 things that go wrong, in order.</p>
     <div id="palette" role="group" aria-label="Things that can go wrong" aria-describedby="cmp-hint"></div>
-    <h3 class="seq-h" id="seq-h">Your story</h3>
+    <h3 class="seq-h" id="seq-h">Your scenario</h3>
     <ol id="seq" aria-labelledby="seq-h"></ol>
     <p id="seq-empty" class="muted">Nothing added yet.</p>
     <div class="actions">
-      <button type="button" id="cmp-run" class="primary" disabled>Run my story</button>
-      <button type="button" id="cmp-edit" class="primary" hidden>Edit story</button>
+      <button type="button" id="cmp-run" class="primary" disabled>Run my scenario</button>
+      <button type="button" id="cmp-edit" class="primary" hidden>Edit scenario</button>
       <button type="button" id="cmp-clear">Clear</button>
       <button type="button" id="cmp-copy" disabled>Copy link</button>
     </div>
@@ -48,7 +48,7 @@
     <label class="visually-hidden" for="break-sel">Which guard to switch off</label>
     <select id="break-sel" class="pick-select" aria-describedby="break-hint"></select>
     <p id="break-out" role="status"></p>
-    <button type="button" id="break-go" hidden>Open that story</button>
+    <button type="button" id="break-go" hidden>Open that scenario</button>
   </fieldset>
   </section>
 
@@ -88,8 +88,8 @@
       <summary>How it works, and why it holds</summary>
       <div id="why-body">
         <figure id="failures-grid" class="chart">
-          <img class="chart-wide" src="failures-grid.svg" width="1600" height="516" alt="A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.">
-          <img class="chart-narrow" src="failures-grid-narrow.svg" width="390" height="564" alt="A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.">
+          <img class="chart-wide" src="failures-grid.svg" width="1600" height="516" alt="A comparison grid of eight order-failure scenarios. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named scenarios, 1,500 random order scenarios, and 3,000 random composed scenarios. The simple system broke a rule on 1,019 of 1,500 random stories.">
+          <img class="chart-narrow" src="failures-grid-narrow.svg" width="390" height="564" alt="A comparison grid of eight order-failure scenarios. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named scenarios, 1,500 random order scenarios, and 3,000 random composed scenarios. The simple system broke a rule on 1,019 of 1,500 random stories.">
         </figure>
         <p>Order and refund messages arrive more than once, and not always in the order they were sent.</p>
         <p>A naive state machine treats every message as a fresh command, so a retry can refund twice and a late webhook can reopen a finished order.</p>
@@ -97,18 +97,18 @@
         <p>Each step is only allowed from certain states: events that arrive too early are held, events that arrive too late are ignored, and a finished order never moves.</p>
         <p>Every refund decision goes into an outbox and is retried until the provider confirms, so a timeout cannot hide a payout that already happened.</p>
         <p>A reconciliation job later compares our books with the provider’s ledger, which repairs the case where the confirmation never arrives.</p>
-        <p>Three rules are checked on every run, including 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories: never pay out more than was captured, never repeat a side effect, and never reopen a finished order.</p>
+        <p>Three rules are checked on every run, including 2,400 shuffled named scenarios, 1,500 random order scenarios, and 3,000 random composed scenarios: never pay out more than was captured, never repeat a side effect, and never reopen a finished order.</p>
       </div>
     </details>
     <details id="how"><summary>How the guarded version stays correct</summary><div id="how-body"></div></details>
     <details id="inv"><summary>Invariants checked on every run</summary><div id="inv-body"></div></details>
     <details id="seed"><summary>Try a seeded bad day</summary>
-      <p class="muted">Same story, different delivery order, duplicates and lost confirmations. The same seed always gives the same day.</p>
+      <p class="muted">Same scenario, different delivery order, duplicates and lost confirmations. The same seed always gives the same day.</p>
       <div class="seedrow">
         <label for="seed-n">Seed</label>
         <input id="seed-n" type="number" min="1" max="999999" value="7" inputmode="numeric">
         <button type="button" id="seed-go">Run seed</button>
-        <button type="button" id="seed-reset">Back to the scripted story</button>
+        <button type="button" id="seed-reset">Back to the scripted scenario</button>
       </div>
       <p id="seed-out" class="muted" role="status"></p>
     </details>

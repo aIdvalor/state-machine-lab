@@ -156,7 +156,7 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   ok(await p.locator("#palette button[data-code=cb]").isDisabled(), "single-use steps disable after use");
   await p.click("#cmp-run");
   ok((await p.evaluate(() => location.hash)) === "#story=r100-dup-cb", "story is encoded in the hash");
-  ok(/Your story: a \$100 order, then a \$100 refund request/.test(await p.textContent("#sum-h")), "headline describes the story");
+  ok(/Your scenario: a \$100 order, then a \$100 refund request/.test(await p.textContent("#sum-h")), "headline describes the story");
   ok(/Paid out \$[0-9]+ too much/.test(await p.textContent("#cards")) && /Correct/.test(await p.textContent("#cards")), "naive loses money, guarded correct");
   ok(/Custom%20story%20r100-dup-cb/.test(await p.getAttribute("#fb-link", "href")), "feedback link prefills the story");
   ok(/github\.com\/aIdvalor\/state-machine-lab\/issues\/new\?template=looks-wrong\.yml/.test(await p.getAttribute("#fb-link", "href")), "feedback link targets the issue form");
@@ -172,7 +172,7 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   const p2 = await ctx.newPage();
   p2.on("pageerror", e => errors.push(`${name} shared: ${e.message}`));
   await p2.goto(copied, { waitUntil: "networkidle" });
-  ok(/Your story:/.test(await p2.textContent("#sum-h")) && await p2.locator("#seq li").count() === 3, "shared link restores the story");
+  ok(/Your scenario:/.test(await p2.textContent("#sum-h")) && await p2.locator("#seq li").count() === 3, "shared link restores the story");
   ok((await p2.textContent("#cards")) === (await p.textContent("#cards")), "shared link gives the same result");
   await p2.close();
   // junk in the hash is ignored, not executed

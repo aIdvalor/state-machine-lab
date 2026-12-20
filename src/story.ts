@@ -43,7 +43,7 @@ export function parseStory(hash: string): string[] | null {
 
 export function describeStory(codes: string[]): string {
   const parts = codes.map(c => BY_CODE.get(c)!.plain);
-  return `Your story: a $100 order, then ${parts.join(", then ")}.`;
+  return `Your scenario: a $100 order, then ${parts.join(", then ")}.`;
 }
 
 export function compose(codes: string[]): Scenario {
@@ -76,7 +76,7 @@ export function compose(codes: string[]): Scenario {
     }
   });
   return {
-    id: "custom", title: "Your own story", blurb: describeStory(codes), arrivals,
+    id: "custom", title: "Your own scenario", blurb: describeStory(codes), arrivals,
     faults: { lostAcks: codes.includes("to") ? 1 : 0, settled: codes.includes("lost") ? "dropped" : "normal" },
   };
 }
