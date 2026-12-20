@@ -1,5 +1,11 @@
 # Orders fail in messy ways. This lab shows which design loses money.
 
+**The problem:** Everyone loves a sleek checkout demo. Nobody talks about Tuesday afternoon when payment receipts arrive twice, show up late, or land in the wrong order—and a store quietly double-charges a loyal customer or hands out a $100 refund on a $60 pair of shoes. That's not a quirky edge case; at scale, it's how margin evaporates while the dashboard still looks green.
+
+**The analogy:** Picture a **busy diner kitchen** where a waiter drops two copies of the same ticket on the rail, or hands the chef a "cancel the burger" slip before the order even hits the grill. A rookie kitchen cooks two burgers and throws away food; a disciplined kitchen checks the board first so every ticket is counted once, in order, and never over-refunded.
+
+**What this is & why it's exciting:** Every payments pitch promises "rock-solid reliability," which is easy to put on a slide and impossible to verify until money goes missing. This lab puts a rookie checkout and a disciplined one side by side through the exact same bad day—and lets you flip one safety switch off to watch a $40 loss appear in real time.
+
 Refunds, chargebacks and retries, replayed against a naive and a guarded state machine.
 
 **[Try the live demo](https://aidvalor.github.io/state-machine-lab/)**
