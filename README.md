@@ -2,6 +2,10 @@
 
 Refunds, chargebacks and retries, replayed against a naive and a guarded state machine.
 
+**[Try the live demo](https://aidvalor.github.io/state-machine-lab/)**
+
+![Screen recording of the lab on the partial capture story. One timeline steps the naive and guarded machines together and marks step 4 as the divergence, where the refund cap blocks a $100 refund because only $60 was captured. Each record shows Before, Proposed, and Allowed or Blocked. Turning off the refund cap adds a labeled fork beside the original, so the guarded result stays visible while the fork pays out $40 too much.](assets/demo-replay.gif)
+
 ![A comparison grid of eight order-failure stories. Rows are a simple order system and a guarded one. The simple system loses $84 on duplicate webhooks, $42 on a timeout then retry, $40 on a partial capture, $100 when a refund races a chargeback, $100 on a stale webhook after a refund, and $40 when two agents refund the same order. It gets stuck when events arrive out of order, and when a settlement webhook never arrives. The guarded system is correct in all eight. Property tests: the guarded system held its rules across 2,400 shuffled named stories, 1,500 random order stories, and 3,000 random composed stories. The simple system broke a rule on 1,019 of 1,500 random stories.](docs/failures-grid.png)
 
 A refund flow is only correct if it stays correct when messages arrive twice, late, or never. I built this to show that without a whiteboard. Everything is simulated: no real payments, no network calls, no model calls.
@@ -10,7 +14,7 @@ A refund flow is only correct if it stays correct when messages arrive twice, la
 1. **Pick a failure** (duplicate webhook, refund racing a chargeback, and six more). Press **Replay**. The left side is a naive state machine. The right side is the guarded one.
 
 ![The lab page, replaying a custom failure story side by side](docs/screenshot.png)
-2. **Break a guard.** Turn one protection off and see which story fails, and by how much.
+2. **Break a guard.** Turn one protection off. The original, with all guards on, stays put, and a labeled fork shows what fails without that guard, and by how much.
 3. **Build your own failure story.** Pick 3 to 6 things that go wrong. You get your own result and a link you can share. The link holds only your list of steps.
 
 ## How it works

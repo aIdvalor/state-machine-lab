@@ -43,7 +43,7 @@
     <div class="cards" id="cards"></div>
   <fieldset class="breaker" id="breaker">
     <legend>Break a guard</legend>
-    <p class="muted" id="break-hint">Turn one protection off, then replay, to see which story fails and by how much.</p>
+    <p class="muted" id="break-hint">Disable one guard and replay. The original, with all guards on, stays beside a labeled fork so you can compare.</p>
     <label class="visually-hidden" for="break-sel">Which guard to switch off</label>
     <select id="break-sel" class="pick-select" aria-describedby="break-hint"></select>
     <p id="break-out" role="status"></p>
@@ -60,7 +60,24 @@
       </div>
     </div>
     <p id="status" class="muted" role="status"></p>
-    <div class="cols" id="cols"></div>
+
+    <div class="scrubber" role="group" aria-labelledby="scrub-h">
+      <div class="scrub-row">
+        <button type="button" id="prev" aria-label="Previous step">‹ Prev</button>
+        <label class="visually-hidden" for="scrub-range" id="scrub-h">Step through the timeline</label>
+        <input type="range" id="scrub-range" min="0" max="0" value="0" step="1">
+        <button type="button" id="next" aria-label="Next step">Next ›</button>
+        <span id="step-label" class="step-label"></span>
+      </div>
+      <ol id="scrub" class="scrub" aria-label="Steps"></ol>
+    </div>
+
+    <p id="step-note" class="step-note" role="status" hidden></p>
+
+    <div class="lanes" id="lanes"></div>
+
+    <details id="history-d" class="history-d"><summary>Full timeline so far</summary><div id="history" class="history"></div></details>
+
     <p class="feedback"><a id="fb-link" href="https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml" target="_blank" rel="noopener noreferrer">Think this is wrong? Tell me.</a>
       <span class="muted">Opens a public GitHub issue. The scenario name is prefilled and you can edit it before you submit. Nothing is sent from this page.</span></p>
   </section>

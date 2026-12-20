@@ -54,11 +54,36 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   ok(/refunded in full/.test(await p.textContent("#sum-h")), "summary follows selection");
   ok(/Paid out \$100 too much/.test(await p.textContent("#cards")), "naive loses $100");
   ok(/Correct: \$100 refunded once/.test(await p.textContent("#cards")), "guarded correct");
-  ok(/Payment provider/.test(await p.textContent("#cols")) && /Customer/.test(await p.textContent("#cols")) && /Agent/.test(await p.textContent("#cols")), "timeline names who is acting");
+  ok(/Payment provider/.test(await p.textContent("#history")) && /Customer/.test(await p.textContent("#history")) && /Agent/.test(await p.textContent("#history")), "timeline names who is acting");
+  // unified scrubber: one set of steps, naive and guarded side by side, divergence marked
+  ok((await p.locator("#scrub li").count()) > 6, "scrubber has steps");
+  ok((await p.locator("#scrub button.divergence").count()) === 1, "exactly one divergence step marked");
+  ok((await p.locator("#lanes .lane").count()) === 2, "two lanes: naive and guarded");
+  ok(await p.locator("#scrub button[aria-current=step]").getAttribute("class").then(c => /divergence/.test(c)), "page lands on the divergence step");
+  ok(/Divergence\./.test(await p.textContent("#step-note")) && /Dispute evidence|Refund cap|Finished/.test(await p.textContent("#step-note")), "divergence note names the guard");
+  ok((await p.locator("#lanes .preview").count()) >= 2, "inline preview beside the active step in both lanes");
+  ok(/Before/.test(await p.textContent("#lanes")) && /Proposed/.test(await p.textContent("#lanes")), "preview reads Before → Proposed → outcome");
+  // keyboard: focus the divergence step, move with the range slider keys, prev/next buttons
+  await p.locator("#scrub button.divergence").focus();
+  ok(await p.evaluate(() => document.activeElement.matches("#scrub button.divergence")), "divergence step is focusable");
+  const before = await p.textContent("#step-label");
+  await p.locator("#scrub-range").focus(); await p.keyboard.press("Home");
+  ok(/Step 1 of/.test(await p.textContent("#step-label")), "Home on the slider goes to step 1");
+  await p.keyboard.press("ArrowRight");
+  ok(/Step 2 of/.test(await p.textContent("#step-label")), "ArrowRight advances one step");
+  await p.click("#next");
+  ok(/Step 3 of/.test(await p.textContent("#step-label")), "Next button advances one step");
+  await p.click("#prev");
+  ok(/Step 2 of/.test(await p.textContent("#step-label")), "Prev button goes back");
+  ok(before !== "", "step label present");
+  await p.locator("#scrub button.divergence").click();
+  ok(/Divergence\./.test(await p.textContent("#step-note")), "clicking the divergence step shows the guard");
   await p.click("#replay");
-  await p.waitForFunction(() => /Replay finished/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
-  ok(await p.locator("ol.tl li:not([hidden])").count() > 6, "timeline revealed after replay");
-  ok(await p.locator("ol.tl li.harm").count() >= 1 && await p.locator("ol.tl li.guard").count() >= 1, "harm and guard entries present");
+  await p.waitForFunction(() => /Replay finished/.test(document.getElementById("status").textContent), null, { timeout: 20000 });
+  await p.click("#history-d summary");
+  ok(await p.locator("table.hist tbody tr").count() > 6, "full timeline lists every step after replay");
+  ok(await p.locator(".hrec.harm").count() >= 1 && await p.locator(".hrec.guard").count() >= 1, "harm and guard entries present");
+  await p.click("#history-d summary");
   const ov = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   ok(ov <= 0, `${name}: no horizontal overflow (${ov}px)`);
   await axe(p, `${name} after replay`);
@@ -72,12 +97,17 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   ok(await p.locator("#break-go").isVisible(), "Open that story is available");
   await p.click("#break-go");
   ok(/Only \$60 of a \$100/.test(await p.textContent("#sum-h")), "jumps to partial capture");
-  ok(/Paid out \$40 too much/.test(await p.textContent("#cards")), "guarded now loses $40");
-  ok(/refund cap off/.test(await p.textContent("#cards")), "guarded card is labelled as cap off");
+  ok((await p.locator("#cards .card").count()) === 3, "fork adds a third card");
+  ok(/Original \(all guards\)/.test(await p.textContent("#cards")) && /Correct: no money moved wrongly/.test(await p.textContent("#cards")), "original guarded outcome stays visible");
+  ok(/Fork \(without refund cap\)/i.test(await p.textContent("#cards")), "fork is labeled");
+  ok(/Paid out \$40 too much/.test(await p.locator("#cards .card").nth(2).textContent()), "fork loses $40");
+  ok((await p.locator("#lanes .lane").count()) === 3, "fork adds a third lane");
+  ok((await p.locator("#scrub button.divergence").count()) === 1, "divergence still marked with a fork");
   if (name === "desktop") await p.screenshot({ path: `${OUT}/lab-desktop-break.png`, fullPage: true });
   if (name === "mobile") await p.screenshot({ path: `${OUT}/lab-mobile-break.png`, fullPage: true });
   await p.selectOption("#break-sel", "");
   ok(/Correct: no money moved wrongly/.test(await p.textContent("#cards")), "all guards on: guarded holds again");
+  ok((await p.locator("#cards .card").count()) === 2 && (await p.locator("#lanes .lane").count()) === 2, "fork removed when all guards are back on");
   ok(!(await p.textContent("#break-out")), "status clears when all guards are on");
 
   // build your own failure story: compose, run, share, reload

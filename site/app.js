@@ -232,8 +232,8 @@
         break;
       case "refund_settled": {
         const i = o.pending.findIndex((p) => p.key === e.key);
-        const item2 = i >= 0 ? o.pending.splice(i, 1)[0] : void 0;
-        o.refunded += item2?.amount ?? e.amount;
+        const item = i >= 0 ? o.pending.splice(i, 1)[0] : void 0;
+        o.refunded += item?.amount ?? e.amount;
         if (o.state === "captured" || o.state === "partially_refunded") o.state = o.refunded >= o.captured ? "refunded" : "partially_refunded";
         break;
       }
@@ -686,6 +686,49 @@
     };
   }
 
+  // src/steps.ts
+  function alignSteps(lanes2) {
+    const ticks = [...new Set(lanes2.flatMap((l) => l.timeline.map((t) => t.tick)))].sort((a, b) => a - b);
+    return ticks.map((tick) => ({ tick, cells: lanes2.map((l) => l.timeline.filter((t) => t.tick === tick)) }));
+  }
+  var name = (s) => s.replaceAll("_", " ");
+  function beforeState(tl, i) {
+    if (i === 0) return "created";
+    const m = /Moved [a-z_]+ → ([a-z_]+)/.exec(tl[i].result);
+    if (/^Released from hold\./.test(tl[i].result) && m) return m[1];
+    return tl[i - 1].state;
+  }
+  function outcomeOf(t) {
+    if (t.code === "parked" || /^Arrived before|^Nothing captured yet; held/.test(t.result)) return "Held";
+    if (t.code === "provider-key") return "Blocked";
+    if (/ignored|already used|already recorded|never moves again|Too late|exceeds|still in flight|refunds are blocked|dropped|No refund with key/i.test(t.result)) return "Blocked";
+    return "Allowed";
+  }
+  function previewOf(tl, i) {
+    const t = tl[i];
+    return { before: name(beforeState(tl, i)), proposed: t.event, outcome: outcomeOf(t), after: name(t.state), guard: t.code, problem: t.verdict === "harm" };
+  }
+  var sig = (xs) => xs.map((x) => `${x.event}|${x.result}|${x.state}`).join(";");
+  function firstDifference(steps2, a, b) {
+    return steps2.findIndex((s) => sig(s.cells[a] ?? []) !== sig(s.cells[b] ?? []));
+  }
+  var endState = (xs) => xs.length ? xs[xs.length - 1].state : null;
+  function firstDivergence(steps2, a, b) {
+    const marked = steps2.findIndex((s) => (s.cells[a] ?? []).some((x) => x.verdict === "harm") || (s.cells[b] ?? []).some((x) => x.verdict === "guard"));
+    if (marked >= 0) return marked;
+    let sa = "created", sb = "created";
+    for (let i = 0; i < steps2.length; i++) {
+      sa = endState(steps2[i].cells[a] ?? []) ?? sa;
+      sb = endState(steps2[i].cells[b] ?? []) ?? sb;
+      if (sa !== sb) return i;
+    }
+    return -1;
+  }
+  function guardAt(step, lane) {
+    const t = (step.cells[lane] ?? []).find((x) => x.code && x.verdict !== "info");
+    return t?.code ? { code: t.code, ...GUARD_INFO[t.code] } : null;
+  }
+
   // src/ui.ts
   var $ = (id) => document.getElementById(id);
   function el(tag, props = {}, kids = []) {
@@ -701,13 +744,18 @@
   var broken = null;
   var timer;
   var results;
+  var original;
+  var lanes = [];
+  var steps = [];
+  var active = 0;
+  var divNG = -1;
+  var divFork = -1;
   var hits = [];
   var story = [];
   var custom = false;
   var ran = false;
   var FB = "https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml";
   var CUSTOM_LABEL = "Build your own failure story";
-  var TAG = { guard: "\u2713 Guard", harm: "\u2715 Problem", ok: "", info: "" };
   var stateName = (s) => s.replaceAll("_", " ");
   var brokenName = () => BREAKABLES.find((b) => b.id === broken)?.name ?? "a guard";
   function syncPickers(id) {
@@ -869,27 +917,155 @@
     c.append(el("p", { class: "facts", text: `Customer was charged ${usd(r.capturedTruth)}. Money paid out: ${usd(r.refundsPaid + r.chargebackLoss)}. ${stateNote}` }));
     return c;
   }
-  function timelineCol(r, title) {
-    const col = el("div", { class: "col" });
-    col.append(el("h3", { text: title }));
-    const ol = el("ol", { class: "tl", attrs: { "aria-label": `${title} timeline` } });
-    r.timeline.forEach((t) => ol.append(item(t)));
-    col.append(ol);
-    return col;
+  var TAG = { guard: "\u2713 Guard", harm: "\u2715 Problem", ok: "", info: "" };
+  var OUTCOME_MARK = { Allowed: "\u2713", Blocked: "\u2298", Held: "\u2016" };
+  function laneOf(t, lane) {
+    return lane.timeline.indexOf(t);
   }
-  function item(t) {
-    const li = el("li", { class: t.verdict, attrs: { "data-tick": String(t.tick) } });
+  function record(t, lane, stepIdx) {
+    const i = laneOf(t, lane);
+    const pv = previewOf(lane.timeline, i);
+    const box = el("div", { class: `rec ${t.verdict}` });
     const meta = el("span", { class: "t" });
-    meta.append(`t=${t.tick} \xB7 `);
     meta.append(el("span", { class: "who", text: t.who }));
-    meta.append(` \xB7 state: ${stateName(t.state)}`);
-    li.append(meta);
-    li.append(el("span", { class: "e", text: t.event }));
+    box.append(meta);
+    box.append(el("span", { class: "e", text: t.event }));
     const r = el("span", { class: "r" });
     if (TAG[t.verdict]) r.append(el("span", { class: "tag", text: TAG[t.verdict] }));
     r.append(t.result);
-    li.append(r);
-    return li;
+    box.append(r);
+    const line = el("p", { class: `preview ${pv.outcome.toLowerCase()}${pv.problem ? " problem" : ""}`, attrs: { "data-lane": lane.id } });
+    line.append(el("span", { class: "pv-k", text: "Before" }), ` ${pv.before} \u2192 `, el("span", { class: "pv-k", text: "Proposed" }), ` ${pv.proposed} \u2192 `);
+    line.append(el("strong", { class: "pv-out", text: `${OUTCOME_MARK[pv.outcome]} ${pv.outcome}${pv.problem ? ", and it cost money or broke a rule" : ""}` }));
+    line.append(el("span", { class: "pv-after", text: ` \xB7 ends ${pv.after}` }));
+    box.append(line);
+    void stepIdx;
+    return box;
+  }
+  function renderScrubber() {
+    const ol = $("scrub");
+    ol.replaceChildren();
+    steps.forEach((st, i) => {
+      const li = el("li");
+      const marks = [];
+      if (i === divNG) marks.push("Divergence");
+      if (i === divFork && i !== divNG) marks.push("Fork splits");
+      const b = el("button", { class: `step${i === divNG ? " divergence" : ""}${i === divFork ? " forksplit" : ""}`, attrs: { type: "button", "data-step": String(i), "aria-label": `Step ${i + 1} of ${steps.length}, time ${st.tick}${marks.length ? ", " + marks.join(", ") : ""}` } });
+      b.append(el("span", { class: "sn", text: String(i + 1) }));
+      if (marks.length) b.append(el("span", { class: "sm", text: marks.join(" \xB7 ") }));
+      b.addEventListener("click", () => {
+        stop();
+        goTo(i);
+      });
+      b.addEventListener("focus", () => {
+        if (i === divNG || i === divFork) goTo(i);
+      });
+      li.append(b);
+      ol.append(li);
+    });
+  }
+  function goTo(i) {
+    active = Math.max(0, Math.min(steps.length - 1, i));
+    renderStep();
+  }
+  function renderStep() {
+    const st = steps[active];
+    const buttons = [...document.querySelectorAll("#scrub button")];
+    buttons.forEach((b, i) => {
+      b.classList.toggle("done", i < active);
+      b.classList.toggle("active", i === active);
+      if (i === active) b.setAttribute("aria-current", "step");
+      else b.removeAttribute("aria-current");
+    });
+    const range = $("scrub-range");
+    range.max = String(Math.max(0, steps.length - 1));
+    range.value = String(active);
+    range.setAttribute("aria-valuetext", st ? `Step ${active + 1} of ${steps.length}, time ${st.tick}` : "No steps");
+    $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length} \xB7 t=${st.tick}` : "";
+    $("prev").disabled = active <= 0;
+    $("next").disabled = active >= steps.length - 1;
+    const grid = $("lanes");
+    grid.replaceChildren();
+    grid.style.setProperty("--lanes", String(lanes.length));
+    grid.classList.toggle("three", lanes.length === 3);
+    lanes.forEach((lane, k) => {
+      const col = el("div", { class: `lane lane-${lane.id}`, attrs: { "data-lane": lane.id } });
+      col.append(el("h3", { text: lane.label }));
+      const cell = st?.cells[k] ?? [];
+      if (!cell.length) col.append(el("p", { class: "muted none", text: "Nothing happens at this step." }));
+      for (const t of cell) col.append(record(t, lane, active));
+      grid.append(col);
+    });
+    renderNote();
+    renderHistory();
+  }
+  function renderNote() {
+    const note = $("step-note");
+    note.replaceChildren();
+    note.hidden = true;
+    const st = steps[active];
+    if (!st) return;
+    const guardedIdx = lanes.findIndex((l) => l.id === "guarded");
+    const forkIdx = lanes.findIndex((l) => l.id === "fork");
+    if (active === divNG) {
+      const g = guardAt(st, guardedIdx);
+      note.hidden = false;
+      note.append(el("strong", { text: "Divergence. " }));
+      if (g) note.append(`The guarded side steps in here: ${g.name}. ${g.plain}`);
+      else {
+        const later = steps.slice(active).map((s) => guardAt(s, guardedIdx)).find(Boolean);
+        note.append(later ? `The two sides part ways here. The guarded side answers with ${later.name}: ${later.plain}` : "The two sides part ways here.");
+      }
+    }
+    if (forkIdx >= 0 && active === divFork) {
+      note.hidden = false;
+      const name2 = brokenName();
+      const f = lanes[forkIdx];
+      const bad = f.timeline.some((t) => t.verdict === "harm");
+      if (note.childNodes.length > 1) note.append(el("br"));
+      note.append(el("strong", { text: "Fork splits. " }));
+      note.append(`From here the fork without ${name2.toLowerCase()} behaves differently from the original.${bad ? " The fork shows a problem the original avoided." : ""}`);
+    }
+  }
+  function renderHistory() {
+    const box = $("history");
+    box.replaceChildren();
+    const table = el("table", { class: "hist" });
+    const thead = el("thead");
+    const hr = el("tr");
+    hr.append(el("th", { text: "Step", attrs: { scope: "col" } }));
+    for (const l of lanes) hr.append(el("th", { text: l.label, attrs: { scope: "col" } }));
+    thead.append(hr);
+    table.append(thead);
+    const tb = el("tbody");
+    steps.forEach((st, i) => {
+      if (i > active) return;
+      const tr = el("tr", { class: i === active ? "active" : "" });
+      const th = el("th", { attrs: { scope: "row" } });
+      const b = el("button", { class: "hstep", text: `${i + 1}`, attrs: { type: "button", "aria-label": `Go to step ${i + 1}` } });
+      b.addEventListener("click", () => {
+        stop();
+        goTo(i);
+      });
+      th.append(b);
+      if (i === divNG) th.append(el("span", { class: "hmark", text: "Divergence" }));
+      tr.append(th);
+      st.cells.forEach((cell, k) => {
+        const td = el("td");
+        if (!cell.length) td.append(el("span", { class: "muted", text: "\u2014" }));
+        for (const t of cell) {
+          const d = el("div", { class: `hrec ${t.verdict}` });
+          if (TAG[t.verdict]) d.append(el("span", { class: "tag", text: TAG[t.verdict] }), " ");
+          d.append(el("span", { class: "hw", text: t.who }), el("span", { class: "he", text: t.event }), el("span", { class: "hr", text: t.result }));
+          td.append(d);
+        }
+        void k;
+        tr.append(td);
+      });
+      tb.append(tr);
+    });
+    table.append(tb);
+    box.append(table);
   }
   function failPhrase(h) {
     if (h.lostCents > 0) return `pays out ${usd(h.lostCents)} too much`;
@@ -931,12 +1107,27 @@
       return;
     }
     results = runBoth(shown, broken);
+    original = broken ? runBoth(shown).guarded : results.guarded;
+    lanes = [{ id: "naive", label: "Naive", timeline: results.naive.timeline }];
+    if (broken) {
+      lanes.push({ id: "guarded", label: "Original (all guards)", timeline: original.timeline });
+      lanes.push({ id: "fork", label: `Fork (without ${brokenName().toLowerCase()})`, timeline: results.guarded.timeline });
+    } else lanes.push({ id: "guarded", label: "Guarded", timeline: results.guarded.timeline });
+    steps = alignSteps(lanes);
+    divNG = firstDivergence(steps, 0, 1);
+    divFork = broken ? firstDifference(steps, 1, 2) : -1;
     const where = (custom ? `Custom story ${encodeStory(story)}` : `Scenario ${shown.id}`) + (broken ? `, guard off: ${broken}` : "");
     $("fb-link").href = `${FB}&where=${encodeURIComponent(where)}`;
     $("sum-h").textContent = shown.blurb;
-    const guardedTitle = broken ? `Guarded state machine, ${brokenName().toLowerCase()} off` : "Guarded state machine";
-    $("cards").replaceChildren(card(results.naive, "Naive state machine"), card(results.guarded, guardedTitle));
-    $("cols").replaceChildren(timelineCol(results.naive, "Naive"), timelineCol(results.guarded, "Guarded"));
+    const cards = [card(results.naive, "Naive state machine")];
+    if (broken) cards.push(card(original, "Original (all guards)"), card(results.guarded, `Fork (without ${brokenName().toLowerCase()})`));
+    else cards.push(card(results.guarded, "Guarded state machine"));
+    $("cards").replaceChildren(...cards);
+    $("cards").classList.toggle("three", !!broken);
+    renderScrubber();
+    const land = broken && divFork >= 0 ? divFork : divNG;
+    active = land >= 0 ? land : steps.length - 1;
+    renderStep();
     $("status").textContent = "";
     renderBreak();
     renderMethod();
@@ -974,34 +1165,29 @@
   }
   function showAll() {
     stop();
-    document.querySelectorAll("ol.tl li").forEach((li) => li.hidden = false);
+    goTo(steps.length - 1);
     $("status").textContent = "";
   }
   function replay() {
     stop();
-    const lis = [...document.querySelectorAll("ol.tl li")];
-    const ticks = [...new Set(lis.map((li) => Number(li.dataset.tick)))].sort((a, b) => a - b);
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const finish = () => {
       stop();
-      const extra = broken && results.guarded.verdict.kind !== "ok" ? ` With ${brokenName().toLowerCase()} off, the guarded machine no longer holds.` : "";
-      $("status").textContent = `Replay finished. Naive: ${results.naive.verdict.headline}. Guarded: ${results.guarded.verdict.headline}.${extra}`;
+      goTo(steps.length - 1);
+      const fork = broken ? ` Fork (without ${brokenName().toLowerCase()}): ${results.guarded.verdict.headline}.` : "";
+      $("status").textContent = `Replay finished. Naive: ${results.naive.verdict.headline}. ${broken ? "Original (all guards)" : "Guarded"}: ${original.verdict.headline}.${fork}`;
     };
-    if (reduce) {
-      showAll();
+    if (reduce || steps.length === 0) {
       finish();
       return;
     }
-    lis.forEach((li) => li.hidden = true);
+    goTo(0);
     $("status").textContent = "Replaying\u2026";
-    let i = 0;
-    const step = () => {
-      if (i >= ticks.length) return finish();
-      const t = ticks[i++];
-      lis.filter((li) => Number(li.dataset.tick) === t).forEach((li) => li.hidden = false);
-    };
-    step();
-    timer = window.setInterval(step, 700);
+    timer = window.setInterval(() => {
+      if (active >= steps.length - 1) return finish();
+      goTo(active + 1);
+      if (active >= steps.length - 1) finish();
+    }, 900);
   }
   function clearSeed() {
     $("seed-out").textContent = "";
@@ -1018,6 +1204,31 @@
   buildComposer();
   window.addEventListener("hashchange", applyHash);
   $("replay").addEventListener("click", replay);
+  $("prev").addEventListener("click", () => {
+    stop();
+    goTo(active - 1);
+  });
+  $("next").addEventListener("click", () => {
+    stop();
+    goTo(active + 1);
+  });
+  $("scrub-range").addEventListener("input", () => {
+    stop();
+    goTo(Number($("scrub-range").value));
+  });
+  $("scrub-range").addEventListener("keydown", (e) => {
+    const k = e.key;
+    if (k === "Home") {
+      e.preventDefault();
+      stop();
+      goTo(0);
+    }
+    if (k === "End") {
+      e.preventDefault();
+      stop();
+      goTo(steps.length - 1);
+    }
+  });
   $("showall").addEventListener("click", showAll);
   $("seed-go").addEventListener("click", runSeed);
   $("seed-reset").addEventListener("click", () => {
