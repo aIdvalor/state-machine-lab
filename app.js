@@ -640,7 +640,7 @@
   }
   function describeStory(codes) {
     const parts = codes.map((c) => BY_CODE.get(c).plain);
-    return `Your story: a $100 order, then ${parts.join(", then ")}.`;
+    return `Your scenario: a $100 order, then ${parts.join(", then ")}.`;
   }
   function compose(codes) {
     const part = codes.includes("part"), early = codes.includes("early");
@@ -694,7 +694,7 @@
     });
     return {
       id: "custom",
-      title: "Your own story",
+      title: "Your own scenario",
       blurb: describeStory(codes),
       arrivals,
       faults: { lostAcks: codes.includes("to") ? 1 : 0, settled: codes.includes("lost") ? "dropped" : "normal" }
@@ -784,7 +784,7 @@
   var custom = false;
   var ran = false;
   var FB = "https://github.com/aIdvalor/state-machine-lab/issues/new?template=looks-wrong.yml";
-  var CUSTOM_LABEL = "Build your own failure story";
+  var CUSTOM_LABEL = "Build your own failure scenario";
   var stateName = (s) => s.replaceAll("_", " ");
   var brokenName = () => BREAKABLES.find((b) => b.id === broken)?.name ?? "a guard";
   function syncPickers(id) {
@@ -1151,7 +1151,7 @@
       const list = hits.map((h) => `\u201C${h.title}\u201D (${failPhrase(h)})`).join("; ");
       return { text: `${brokenName()} is off. This run still holds. It is what fails ${list}.`, suggest: true };
     }
-    return { text: `${brokenName()} is off. Every scripted story still holds.`, suggest: false };
+    return { text: `${brokenName()} is off. Every scripted scenario still holds.`, suggest: false };
   }
   function renderBreak() {
     hits = broken ? impact(broken, SCENARIOS) : [];
