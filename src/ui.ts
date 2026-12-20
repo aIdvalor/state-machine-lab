@@ -27,6 +27,8 @@ let active = 0;                     // index of the active step
 let divNG = -1;                     // divergence: naive vs guarded lane shown
 let divFork = -1;                   // divergence: original vs fork
 let hits: Impact[] = [];
+let naiveOpen: boolean | null = null;   // mobile fork mode: remember whether the naive baseline is unfolded
+const phone = window.matchMedia("(max-width: 640px)");
 let story: string[] = [];
 let custom = false;   // "Build your own" mode
 let ran = false;      // a custom story has been run
@@ -76,7 +78,7 @@ function buildBreaker() {
   const sel = $("break-sel") as HTMLSelectElement;
   sel.append(el("option", { text: "All guards on", attrs: { value: "" } }));
   for (const b of BREAKABLES) sel.append(el("option", { text: b.name, attrs: { value: b.id } }));
-  sel.addEventListener("change", () => { broken = (sel.value || null) as BrokenGuard | null; render(); });
+  sel.addEventListener("change", () => { const tick = steps[active]?.tick; broken = (sel.value || null) as BrokenGuard | null; render(tick); });
   $("break-go").addEventListener("click", () => {
     const first = hits.find(h => h.id !== shown.id) ?? hits[0];
     if (first) selectScenario(first.id);
@@ -160,6 +162,24 @@ const OUTCOME_MARK = { Allowed: "✓", Blocked: "⊘", Held: "‖" } as const;
 
 function laneOf(t: TimelineEntry, lane: Lane): number { return lane.timeline.indexOf(t); }
 
+/** Plainer wording for "Books updated; state stays X": say what was recorded. */
+function plainResult(t: TimelineEntry): string {
+  const noun = /^Refund requested|^Refund settled/.test(t.event) ? "Refund recorded"
+    : /^Chargeback/.test(t.event) ? "Dispute recorded"
+    : "Recorded";
+  return t.result.replace(/Books updated;/g, `${noun};`);
+}
+
+const GUARD_OFF_BADGE: Record<string, string> = {
+  "refund-cap": "⚠ Guard off — over-refund allowed",
+  "idempotency-key": "⚠ Guard off — duplicate refund allowed",
+  "one-in-flight": "⚠ Guard off — second refund allowed",
+  "terminal": "⚠ Guard off — finished order reopened",
+  "hold-early": "⚠ Guard off — early event dropped",
+  "reconcile": "⚠ Guard off — missing settlement not repaired",
+  "evidence": "⚠ Guard off — dispute evidence not sent",
+};
+
 function record(t: TimelineEntry, lane: Lane, stepIdx: number): HTMLElement {
   const i = laneOf(t, lane);
   const pv = previewOf(lane.timeline, i);
@@ -170,12 +190,11 @@ function record(t: TimelineEntry, lane: Lane, stepIdx: number): HTMLElement {
   box.append(el("span", { class: "e", text: t.event }));
   const r = el("span", { class: "r" });
   if (TAG[t.verdict]) r.append(el("span", { class: "tag", text: TAG[t.verdict] }));
-  r.append(t.result);
+  r.append(plainResult(t));
   box.append(r);
   const line = el("p", { class: `preview ${pv.outcome.toLowerCase()}${pv.problem ? " problem" : ""}`, attrs: { "data-lane": lane.id } });
-  line.append(el("span", { class: "pv-k", text: "Before" }), ` ${pv.before} → `, el("span", { class: "pv-k", text: "Proposed" }), ` ${pv.proposed} → `);
+  line.append(el("span", { class: "pv-k", text: "State:" }), ` ${pv.before} → ${pv.after} · `);
   line.append(el("strong", { class: "pv-out", text: pv.problem ? "✕ Ran unguarded — broke a rule" : `${OUTCOME_MARK[pv.outcome]} ${pv.outcome}` }));
-  line.append(el("span", { class: "pv-after", text: ` · ends ${pv.after}` }));
   box.append(line);
   void stepIdx;
   return box;
@@ -202,6 +221,12 @@ function goTo(i: number) {
   renderStep();
 }
 
+/** Step count of the same story with all guards on, when a fork is showing. */
+function forkModeSteps(): number | null {
+  if (!lanes.some(l => l.id === "fork")) return null;
+  return alignSteps(lanes.filter(l => l.id !== "fork")).length;
+}
+
 function renderStep() {
   const st = steps[active];
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("#scrub button")];
@@ -209,21 +234,37 @@ function renderStep() {
   const range = $("scrub-range") as HTMLInputElement;
   range.max = String(Math.max(0, steps.length - 1)); range.value = String(active);
   range.setAttribute("aria-valuetext", st ? `Step ${active + 1} of ${steps.length}, time ${st.tick}` : "No steps");
-  $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length}` : "";
+  const base = forkModeSteps();
+  const extra = base !== null ? steps.length - base : 0;
+  $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length}${extra > 0 ? ` · Fork adds ${extra} step${extra === 1 ? "" : "s"}` : ""}` : "";
   ($("prev") as HTMLButtonElement).disabled = active <= 0;
   ($("next") as HTMLButtonElement).disabled = active >= steps.length - 1;
 
   const grid = $("lanes"); grid.replaceChildren();
   grid.style.setProperty("--lanes", String(lanes.length));
   grid.classList.toggle("three", lanes.length === 3);
-  lanes.forEach((lane, k) => {
+  const forkMode = lanes.some(l => l.id === "fork");
+  const cols = lanes.map((lane, k) => {
     const col = el("div", { class: `lane lane-${lane.id}`, attrs: { "data-lane": lane.id } });
     col.append(el("h3", { text: lane.label }));
     const cell = st?.cells[k] ?? [];
-    if (!cell.length) col.append(el("p", { class: "muted none", text: "Nothing happens at this step." }));
+    if (lane.id === "fork" && active === divFork && broken) col.append(el("p", { class: "offbadge", text: GUARD_OFF_BADGE[broken] ?? "⚠ Guard off — bad step allowed" }));
+    if (!cell.length) col.append(el("p", { class: "muted none", text: lane.id === "fork" && active === divFork ? "The guard that would step in here is off, so nothing stops it." : "Nothing happens at this step." }));
     for (const t of cell) col.append(record(t, lane, active));
-    grid.append(col);
+    return col;
   });
+  if (forkMode) {
+    // Mobile fork mode: Original and Fork first; the naive baseline folds away behind a disclosure.
+    const naiveIdx = lanes.findIndex(l => l.id === "naive");
+    lanes.forEach((lane, k) => { if (lane.id !== "naive") grid.append(cols[k]!); });
+    const d = el("details", { class: "naive-d" });
+    d.open = naiveOpen ?? !phone.matches;
+    d.addEventListener("toggle", () => { if (phone.matches) naiveOpen = d.open; });
+    d.append(el("summary", { text: "Show naïve baseline" }));
+    cols[naiveIdx]!.querySelector("h3")?.remove();
+    d.append(cols[naiveIdx]!);
+    grid.append(d);
+  } else grid.append(...cols);
   renderNote();
   renderHistory();
 }
@@ -277,7 +318,7 @@ function renderHistory() {
       for (const t of cell) {
         const d = el("div", { class: `hrec ${t.verdict}` });
         if (TAG[t.verdict]) d.append(el("span", { class: "tag", text: TAG[t.verdict] }), " ");
-        d.append(el("span", { class: "hw", text: t.who }), el("span", { class: "he", text: t.event }), el("span", { class: "hr", text: t.result }));
+        d.append(el("span", { class: "hw", text: t.who }), el("span", { class: "he", text: t.event }), el("span", { class: "hr", text: plainResult(t) }));
         td.append(d);
       }
       void k;
@@ -303,11 +344,11 @@ function breakCopy(): { text: string; suggest: boolean } {
   const others = hits.filter(h => h.id !== shown.id);
   if (here) {
     const extra = others.length ? ` Also fails: ${others.map(h => `“${h.title}” (${failPhrase(h)})`).join("; ")}.` : "";
-    return { text: `${brokenName()} is off. This story now ${failPhrase(here)}.${extra}`, suggest: others.length > 0 };
+    return { text: `${brokenName()} is off. This run now ${failPhrase(here)}.${extra}`, suggest: others.length > 0 };
   }
   if (hits.length) {
     const list = hits.map(h => `“${h.title}” (${failPhrase(h)})`).join("; ");
-    return { text: `${brokenName()} is off. This story still holds. It is what fails ${list}.`, suggest: true };
+    return { text: `${brokenName()} is off. This run still holds. It is what fails ${list}.`, suggest: true };
   }
   return { text: `${brokenName()} is off. Every scripted story still holds.`, suggest: false };
 }
@@ -321,7 +362,7 @@ function renderBreak() {
   go.hidden = !suggest;
 }
 
-function render() {
+function render(anchorTick?: number) {
   stop();
   const show = !custom || ran;
   $("composer").hidden = !custom;
@@ -349,6 +390,14 @@ function render() {
   // Land on the step where the sides part ways, so the guard that stepped in is visible without hunting.
   const land = broken && divFork >= 0 ? divFork : divNG;
   active = land >= 0 ? land : steps.length - 1;
+  // Toggling Break-a-guard keeps the same event (tick) in view instead of jumping to another step.
+  if (anchorTick !== undefined && steps.length) {
+    let best = 0;
+    steps.forEach((x, i) => { if (Math.abs(x.tick - anchorTick) < Math.abs(steps[best]!.tick - anchorTick)) best = i; });
+    // At the end of the timeline there is no event to hold on to: land on the split so the fork is visible.
+    const atEnd = anchorTick >= Math.max(...steps.map(x => x.tick));
+    active = atEnd && broken && divFork >= 0 ? divFork : best;
+  }
   renderStep();
   $("status").textContent = "";
   renderBreak();
@@ -428,6 +477,7 @@ $("scrub-range").addEventListener("keydown", e => {
   if (k === "End") { e.preventDefault(); stop(); goTo(steps.length - 1); }
 });
 $("showall").addEventListener("click", showAll);
+phone.addEventListener("change", () => { naiveOpen = null; if (steps.length) renderStep(); });
 $("seed-go").addEventListener("click", runSeed);
 $("seed-reset").addEventListener("click", () => { shown = current; clearSeed(); render(); });
 render();

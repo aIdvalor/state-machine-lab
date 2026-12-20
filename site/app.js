@@ -529,6 +529,21 @@
       if (TERMINAL.includes(t.from)) v.push({ rule: "terminal-moved", detail: `${t.from} \u2192 ${t.to} at t=${t.tick}` });
     return v;
   }
+  var OK_HEADLINES = {
+    "duplicate-webhook": (paid) => `Correct: duplicate ignored, ${usd(paid)} refunded once`,
+    "out-of-order": (paid) => `Correct: early capture held, ${usd(paid)} refunded once`,
+    "timeout-retry": (paid) => `Correct: retry blocked, ${usd(paid)} refunded once`,
+    "lost-webhook": (paid) => `Correct: missing settlement found, ${usd(paid)} refunded once`,
+    "partial-capture": (_paid, truth) => `Correct: blocked a $100 refund on a ${usd(truth)} charge`,
+    "refund-vs-chargeback": (paid) => `Correct: ${usd(paid)} refunded once, dispute took $0 more`,
+    "stale-after-terminal": (paid) => `Correct: ${usd(paid)} refunded once, late webhook ignored`,
+    "two-agents": (paid) => `Correct: second refund held, ${usd(paid)} refunded once`
+  };
+  function okHeadline(sc, paid, truth) {
+    const f = OK_HEADLINES[sc.id];
+    if (f) return f(paid, truth);
+    return paid > 0 ? `Correct: ${usd(paid)} refunded once` : "Correct: blocked invalid payout";
+  }
   function judge(a) {
     const { violations, order } = a;
     let dupExtra = 0;
@@ -546,7 +561,7 @@
     if (order.pending.length || order.parked.length > 0 || regressed)
       return { kind: "stuck", lostCents: 0, headline: order.pending.length ? "Stuck: refund never confirmed" : "Stuck: order can't move forward" };
     const paid = a.refundsPaid;
-    return { kind: "ok", lostCents: 0, headline: paid > 0 ? `Correct: ${usd(paid)} refunded once` : "Correct: no money moved wrongly" };
+    return { kind: "ok", lostCents: 0, headline: okHeadline(a.sc, paid, a.truth) };
   }
   var runBoth = (sc, broken2 = null) => ({ naive: run(sc, "naive"), guarded: run(sc, "guarded", broken2) });
   function impact(broken2, scenarios) {
@@ -763,6 +778,8 @@
   var divNG = -1;
   var divFork = -1;
   var hits = [];
+  var naiveOpen = null;
+  var phone = window.matchMedia("(max-width: 640px)");
   var story = [];
   var custom = false;
   var ran = false;
@@ -826,8 +843,9 @@
     sel.append(el("option", { text: "All guards on", attrs: { value: "" } }));
     for (const b of BREAKABLES) sel.append(el("option", { text: b.name, attrs: { value: b.id } }));
     sel.addEventListener("change", () => {
+      const tick = steps[active]?.tick;
       broken = sel.value || null;
-      render();
+      render(tick);
     });
     $("break-go").addEventListener("click", () => {
       const first = hits.find((h) => h.id !== shown.id) ?? hits[0];
@@ -934,6 +952,19 @@
   function laneOf(t, lane) {
     return lane.timeline.indexOf(t);
   }
+  function plainResult(t) {
+    const noun = /^Refund requested|^Refund settled/.test(t.event) ? "Refund recorded" : /^Chargeback/.test(t.event) ? "Dispute recorded" : "Recorded";
+    return t.result.replace(/Books updated;/g, `${noun};`);
+  }
+  var GUARD_OFF_BADGE = {
+    "refund-cap": "\u26A0 Guard off \u2014 over-refund allowed",
+    "idempotency-key": "\u26A0 Guard off \u2014 duplicate refund allowed",
+    "one-in-flight": "\u26A0 Guard off \u2014 second refund allowed",
+    "terminal": "\u26A0 Guard off \u2014 finished order reopened",
+    "hold-early": "\u26A0 Guard off \u2014 early event dropped",
+    "reconcile": "\u26A0 Guard off \u2014 missing settlement not repaired",
+    "evidence": "\u26A0 Guard off \u2014 dispute evidence not sent"
+  };
   function record(t, lane, stepIdx) {
     const i = laneOf(t, lane);
     const pv = previewOf(lane.timeline, i);
@@ -944,12 +975,11 @@
     box.append(el("span", { class: "e", text: t.event }));
     const r = el("span", { class: "r" });
     if (TAG[t.verdict]) r.append(el("span", { class: "tag", text: TAG[t.verdict] }));
-    r.append(t.result);
+    r.append(plainResult(t));
     box.append(r);
     const line = el("p", { class: `preview ${pv.outcome.toLowerCase()}${pv.problem ? " problem" : ""}`, attrs: { "data-lane": lane.id } });
-    line.append(el("span", { class: "pv-k", text: "Before" }), ` ${pv.before} \u2192 `, el("span", { class: "pv-k", text: "Proposed" }), ` ${pv.proposed} \u2192 `);
+    line.append(el("span", { class: "pv-k", text: "State:" }), ` ${pv.before} \u2192 ${pv.after} \xB7 `);
     line.append(el("strong", { class: "pv-out", text: pv.problem ? "\u2715 Ran unguarded \u2014 broke a rule" : `${OUTCOME_MARK[pv.outcome]} ${pv.outcome}` }));
-    line.append(el("span", { class: "pv-after", text: ` \xB7 ends ${pv.after}` }));
     box.append(line);
     void stepIdx;
     return box;
@@ -980,6 +1010,10 @@
     active = Math.max(0, Math.min(steps.length - 1, i));
     renderStep();
   }
+  function forkModeSteps() {
+    if (!lanes.some((l) => l.id === "fork")) return null;
+    return alignSteps(lanes.filter((l) => l.id !== "fork")).length;
+  }
   function renderStep() {
     const st = steps[active];
     const buttons = [...document.querySelectorAll("#scrub button")];
@@ -993,21 +1027,40 @@
     range.max = String(Math.max(0, steps.length - 1));
     range.value = String(active);
     range.setAttribute("aria-valuetext", st ? `Step ${active + 1} of ${steps.length}, time ${st.tick}` : "No steps");
-    $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length}` : "";
+    const base2 = forkModeSteps();
+    const extra = base2 !== null ? steps.length - base2 : 0;
+    $("step-label").textContent = st ? `Step ${active + 1} of ${steps.length}${extra > 0 ? ` \xB7 Fork adds ${extra} step${extra === 1 ? "" : "s"}` : ""}` : "";
     $("prev").disabled = active <= 0;
     $("next").disabled = active >= steps.length - 1;
     const grid = $("lanes");
     grid.replaceChildren();
     grid.style.setProperty("--lanes", String(lanes.length));
     grid.classList.toggle("three", lanes.length === 3);
-    lanes.forEach((lane, k) => {
+    const forkMode = lanes.some((l) => l.id === "fork");
+    const cols = lanes.map((lane, k) => {
       const col = el("div", { class: `lane lane-${lane.id}`, attrs: { "data-lane": lane.id } });
       col.append(el("h3", { text: lane.label }));
       const cell = st?.cells[k] ?? [];
-      if (!cell.length) col.append(el("p", { class: "muted none", text: "Nothing happens at this step." }));
+      if (lane.id === "fork" && active === divFork && broken) col.append(el("p", { class: "offbadge", text: GUARD_OFF_BADGE[broken] ?? "\u26A0 Guard off \u2014 bad step allowed" }));
+      if (!cell.length) col.append(el("p", { class: "muted none", text: lane.id === "fork" && active === divFork ? "The guard that would step in here is off, so nothing stops it." : "Nothing happens at this step." }));
       for (const t of cell) col.append(record(t, lane, active));
-      grid.append(col);
+      return col;
     });
+    if (forkMode) {
+      const naiveIdx = lanes.findIndex((l) => l.id === "naive");
+      lanes.forEach((lane, k) => {
+        if (lane.id !== "naive") grid.append(cols[k]);
+      });
+      const d = el("details", { class: "naive-d" });
+      d.open = naiveOpen ?? !phone.matches;
+      d.addEventListener("toggle", () => {
+        if (phone.matches) naiveOpen = d.open;
+      });
+      d.append(el("summary", { text: "Show na\xEFve baseline" }));
+      cols[naiveIdx].querySelector("h3")?.remove();
+      d.append(cols[naiveIdx]);
+      grid.append(d);
+    } else grid.append(...cols);
     renderNote();
     renderHistory();
   }
@@ -1068,7 +1121,7 @@
         for (const t of cell) {
           const d = el("div", { class: `hrec ${t.verdict}` });
           if (TAG[t.verdict]) d.append(el("span", { class: "tag", text: TAG[t.verdict] }), " ");
-          d.append(el("span", { class: "hw", text: t.who }), el("span", { class: "he", text: t.event }), el("span", { class: "hr", text: t.result }));
+          d.append(el("span", { class: "hw", text: t.who }), el("span", { class: "he", text: t.event }), el("span", { class: "hr", text: plainResult(t) }));
           td.append(d);
         }
         void k;
@@ -1092,11 +1145,11 @@
     const others = hits.filter((h) => h.id !== shown.id);
     if (here) {
       const extra = others.length ? ` Also fails: ${others.map((h) => `\u201C${h.title}\u201D (${failPhrase(h)})`).join("; ")}.` : "";
-      return { text: `${brokenName()} is off. This story now ${failPhrase(here)}.${extra}`, suggest: others.length > 0 };
+      return { text: `${brokenName()} is off. This run now ${failPhrase(here)}.${extra}`, suggest: others.length > 0 };
     }
     if (hits.length) {
       const list = hits.map((h) => `\u201C${h.title}\u201D (${failPhrase(h)})`).join("; ");
-      return { text: `${brokenName()} is off. This story still holds. It is what fails ${list}.`, suggest: true };
+      return { text: `${brokenName()} is off. This run still holds. It is what fails ${list}.`, suggest: true };
     }
     return { text: `${brokenName()} is off. Every scripted story still holds.`, suggest: false };
   }
@@ -1108,7 +1161,7 @@
     const go = $("break-go");
     go.hidden = !suggest;
   }
-  function render() {
+  function render(anchorTick) {
     stop();
     const show = !custom || ran;
     $("composer").hidden = !custom;
@@ -1139,6 +1192,14 @@
     renderScrubber();
     const land = broken && divFork >= 0 ? divFork : divNG;
     active = land >= 0 ? land : steps.length - 1;
+    if (anchorTick !== void 0 && steps.length) {
+      let best = 0;
+      steps.forEach((x, i) => {
+        if (Math.abs(x.tick - anchorTick) < Math.abs(steps[best].tick - anchorTick)) best = i;
+      });
+      const atEnd = anchorTick >= Math.max(...steps.map((x) => x.tick));
+      active = atEnd && broken && divFork >= 0 ? divFork : best;
+    }
     renderStep();
     $("status").textContent = "";
     renderBreak();
@@ -1242,6 +1303,10 @@
     }
   });
   $("showall").addEventListener("click", showAll);
+  phone.addEventListener("change", () => {
+    naiveOpen = null;
+    if (steps.length) renderStep();
+  });
   $("seed-go").addEventListener("click", runSeed);
   $("seed-reset").addEventListener("click", () => {
     shown = current;

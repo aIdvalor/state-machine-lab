@@ -213,6 +213,23 @@ export function checkInvariants(a: {
   return v;
 }
 
+/** Concrete guarded outcome per named story; other stories get a plain fallback. */
+const OK_HEADLINES: Record<string, (paid: number, truth: number) => string> = {
+  "duplicate-webhook": paid => `Correct: duplicate ignored, ${usd(paid)} refunded once`,
+  "out-of-order": paid => `Correct: early capture held, ${usd(paid)} refunded once`,
+  "timeout-retry": paid => `Correct: retry blocked, ${usd(paid)} refunded once`,
+  "lost-webhook": paid => `Correct: missing settlement found, ${usd(paid)} refunded once`,
+  "partial-capture": (_paid, truth) => `Correct: blocked a $100 refund on a ${usd(truth)} charge`,
+  "refund-vs-chargeback": paid => `Correct: ${usd(paid)} refunded once, dispute took $0 more`,
+  "stale-after-terminal": paid => `Correct: ${usd(paid)} refunded once, late webhook ignored`,
+  "two-agents": paid => `Correct: second refund held, ${usd(paid)} refunded once`,
+};
+function okHeadline(sc: Scenario, paid: number, truth: number): string {
+  const f = OK_HEADLINES[sc.id];
+  if (f) return f(paid, truth);
+  return paid > 0 ? `Correct: ${usd(paid)} refunded once` : "Correct: blocked invalid payout";
+}
+
 function judge(a: { violations: Violation[]; order: Order; execs: Exec[]; refundsPaid: number; truth: number; chargebackLoss: number; sc: Scenario }): Verdict {
   const { violations, order } = a;
   let dupExtra = 0;
@@ -227,7 +244,7 @@ function judge(a: { violations: Violation[]; order: Order; execs: Exec[]; refund
   if (order.pending.length || order.parked.length > 0 || regressed)
     return { kind: "stuck", lostCents: 0, headline: order.pending.length ? "Stuck: refund never confirmed" : "Stuck: order can't move forward" };
   const paid = a.refundsPaid;
-  return { kind: "ok", lostCents: 0, headline: paid > 0 ? `Correct: ${usd(paid)} refunded once` : "Correct: no money moved wrongly" };
+  return { kind: "ok", lostCents: 0, headline: okHeadline(a.sc, paid, a.truth) };
 }
 
 export const runBoth = (sc: Scenario, broken: BrokenGuard | null = null) => ({ naive: run(sc, "naive"), guarded: run(sc, "guarded", broken) });

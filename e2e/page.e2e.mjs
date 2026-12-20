@@ -62,7 +62,11 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   ok(await p.locator("#scrub button[aria-current=step]").getAttribute("class").then(c => /divergence/.test(c)), "page lands on the divergence step");
   ok(/Divergence\./.test(await p.textContent("#step-note")) && /Dispute evidence|Refund cap|Finished/.test(await p.textContent("#step-note")), "divergence note names the guard");
   ok((await p.locator("#lanes .preview").count()) >= 2, "inline preview beside the active step in both lanes");
-  ok(/Before/.test(await p.textContent("#lanes")) && /Proposed/.test(await p.textContent("#lanes")), "preview reads Before → Proposed → outcome");
+  ok(/State: \w[\w ]* → [\w ]+ · (✓|⊘|‖|✕)/.test(await p.textContent("#lanes")), "preview reads State: before → after · outcome");
+  ok(!/PROPOSED|Proposed/.test(await p.textContent("#lanes")), "preview does not repeat the event title");
+  ok(/Ran unguarded — broke a rule/.test(await p.textContent("#lanes")), "naive problem preview says Ran unguarded");
+  ok(!/· t=/.test(await p.textContent("#step-label")), "step label has no internal t= suffix");
+  ok(await p.evaluate(() => [...document.querySelectorAll(".preview .pv-out, .card .verdict")].every(e => getComputedStyle(e).textDecorationLine === "none")), "no link-like underline on non-link text");
   // keyboard: focus the divergence step, move with the range slider keys, prev/next buttons
   await p.locator("#scrub button.divergence").focus();
   ok(await p.evaluate(() => document.activeElement.matches("#scrub button.divergence")), "divergence step is focusable");
@@ -98,15 +102,47 @@ for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 }
   await p.click("#break-go");
   ok(/Only \$60 of a \$100/.test(await p.textContent("#sum-h")), "jumps to partial capture");
   ok((await p.locator("#cards .card").count()) === 3, "fork adds a third card");
-  ok(/Original \(all guards\)/.test(await p.textContent("#cards")) && /Correct: no money moved wrongly/.test(await p.textContent("#cards")), "original guarded outcome stays visible");
+  ok(/Original \(all guards\)/.test(await p.textContent("#cards")) && /Correct: blocked a \$100 refund on a \$60 charge/.test(await p.textContent("#cards")), "original guarded outcome stays visible");
   ok(/Fork \(without refund cap\)/i.test(await p.textContent("#cards")), "fork is labeled");
   ok(/Paid out \$40 too much/.test(await p.locator("#cards .card").nth(2).textContent()), "fork loses $40");
   ok((await p.locator("#lanes .lane").count()) === 3, "fork adds a third lane");
   ok((await p.locator("#scrub button.divergence").count()) === 1, "divergence still marked with a fork");
+  ok(/This run now pays out \$40 too much/.test(await p.textContent("#break-out")) && !/This story/.test(await p.textContent("#break-out")), "break-a-guard helper says This run");
+  ok(/Fork adds 2 steps/.test(await p.textContent("#step-label")), "fork notes how many steps it adds");
+  ok(/⚠ Guard off — over-refund allowed/.test(await p.locator("#lanes .lane-fork").textContent()), "fork split step carries the Guard off badge");
+  ok(/Refund recorded; state stays captured/.test(await p.locator("#lanes .lane-fork").textContent()) && !/Books updated/.test(await p.textContent("#lanes")), "fork refund step says Refund recorded, not Books updated");
+  ok(/Step 4 of 8/.test(await p.textContent("#step-label")), "fork lands on the divergence step (step 4)");
+  {
+    const order = await p.evaluate(() => [...document.querySelectorAll("#lanes > *")].map(n => ({ lane: n.dataset.lane ?? n.querySelector(".lane")?.dataset.lane, x: n.getBoundingClientRect().left, y: n.getBoundingClientRect().top })));
+    const naiveVisible = await p.locator("#lanes .naive-d").evaluate(d => d.open);
+    if (name === "mobile") {
+      ok(!naiveVisible, "mobile fork: naive baseline is collapsed");
+      ok((await p.locator("#lanes .naive-d > summary").textContent()) === "Show naïve baseline", "mobile fork: disclosure is labelled Show naïve baseline");
+      const og = order.find(o => o.lane === "guarded"), fk = order.find(o => o.lane === "fork"), nv = order.find(o => o.lane === "naive");
+      ok(og.y < nv.y && fk.y < nv.y, "mobile fork: original and fork come before the naive baseline");
+      await p.click("#lanes .naive-d > summary");
+      ok(await p.locator("#lanes .naive-d").evaluate(d => d.open), "mobile fork: naive baseline opens from the disclosure");
+      await p.click("#lanes .naive-d > summary");
+    } else {
+      ok(naiveVisible, "desktop fork: naive baseline stays visible");
+      const og = order.find(o => o.lane === "guarded"), fk = order.find(o => o.lane === "fork"), nv = order.find(o => o.lane === "naive");
+      ok(nv.x < og.x && og.x < fk.x, "desktop fork: naive, original, fork left to right");
+    }
+    await axe(p, `${name} fork`);
+  }
+  // anchoring: stepping to step 2 then toggling the guard keeps the same event in view
+  await p.locator("#scrub button").nth(1).click();
+  const evBefore = await p.locator("#lanes .rec .e").allTextContents();
+  await p.selectOption("#break-sel", "one-in-flight");
+  ok(/Step 2 of/.test(await p.textContent("#step-label")), "switching guards keeps the same step");
+  const evAfter = await p.locator("#lanes .rec .e").allTextContents();
+  ok(evAfter.some(e => evBefore.includes(e)), "switching guards keeps the same event in view");
+  await p.selectOption("#break-sel", "refund-cap");
+  await p.locator("#scrub button").nth(3).click();
   if (name === "desktop") await p.screenshot({ path: `${OUT}/lab-desktop-break.png`, fullPage: true });
   if (name === "mobile") await p.screenshot({ path: `${OUT}/lab-mobile-break.png`, fullPage: true });
   await p.selectOption("#break-sel", "");
-  ok(/Correct: no money moved wrongly/.test(await p.textContent("#cards")), "all guards on: guarded holds again");
+  ok(/Correct: blocked a \$100 refund on a \$60 charge/.test(await p.textContent("#cards")), "all guards on: guarded holds again");
   ok((await p.locator("#cards .card").count()) === 2 && (await p.locator("#lanes .lane").count()) === 2, "fork removed when all guards are back on");
   ok(!(await p.textContent("#break-out")), "status clears when all guards are on");
 
