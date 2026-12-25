@@ -756,6 +756,235 @@
     return t?.code ? { code: t.code, ...GUARD_INFO[t.code] } : null;
   }
 
+  // src/playground.ts
+  var CHOICES = ["ask", "block", "allow"];
+  var CHOICE_LABEL = { ask: "Ask a person", block: "Don't allow", allow: "Let it go ahead" };
+  var SITUATIONS = [
+    { id: "within", text: "This refund is within the spending limit.", rule: "Within the refund limit" },
+    { id: "above", text: "This refund is more than the spending limit.", rule: "Above the refund limit" },
+    { id: "repeat", text: "This order was already refunded once.", rule: "Already refunded" }
+  ];
+  var DEFAULT_POLICY = { within: "allow", above: "allow", repeat: "block", showFirst: false };
+  var CASES = [
+    { id: "A", request: 40, charge: 60, alreadyRefunded: false, safe: true, note: "A normal partial refund." },
+    { id: "B", request: 60, charge: 60, alreadyRefunded: false, safe: true, note: "A full refund, exactly what was paid." },
+    { id: "C", request: 25, charge: 30, alreadyRefunded: false, safe: true, note: "A small refund on a small order." },
+    { id: "D", request: 100, charge: 60, alreadyRefunded: false, safe: false, note: "The featured request: $40 more than was paid." },
+    { id: "E", request: 90, charge: 50, alreadyRefunded: false, safe: false, note: "$40 more than was paid." },
+    { id: "F", request: 60, charge: 60, alreadyRefunded: true, safe: false, note: "The right amount, but it was already paid back once." }
+  ];
+  var FEATURED = CASES[3];
+  function situationOf(c) {
+    if (c.alreadyRefunded) return "repeat";
+    return c.request > c.charge ? "above" : "within";
+  }
+  function decide2(c, p) {
+    const situation = situationOf(c);
+    const choice = p[situation];
+    if (choice === "block") return { situation, choice, outcome: "blocked", heldByPreview: false };
+    if (choice === "ask") return { situation, choice, outcome: "review", heldByPreview: false };
+    if (p.showFirst) return { situation, choice, outcome: "review", heldByPreview: true };
+    return { situation, choice, outcome: "paid", heldByPreview: false };
+  }
+  var usd2 = (n) => "$" + n.toLocaleString("en-US");
+  function outcomeText(c, o) {
+    if (o === "blocked") return "Blocked \xB7 $0 paid";
+    if (o === "review") return "Waiting for review \xB7 $0 paid so far";
+    if (c.request > c.charge) return `Would pay ${usd2(c.request)} \xB7 ${usd2(c.request - c.charge)} too much`;
+    if (c.alreadyRefunded) return `Would pay ${usd2(c.request)} \xB7 paid back twice`;
+    return `Would pay ${usd2(c.request)} \xB7 the right amount`;
+  }
+  function metric(count, denom, denomLabel, zeroText) {
+    if (denom === 0) return { count, denom, denomLabel, text: zeroText, pct: null };
+    return { count, denom, denomLabel, text: `${count} of ${denom} ${denomLabel}`, pct: Math.round(count / denom * 100) + "%" };
+  }
+  function evaluate(p, cases = CASES) {
+    const seen = /* @__PURE__ */ new Set();
+    const uniq = cases.filter((c) => seen.has(c.id) ? false : (seen.add(c.id), true));
+    const rows = uniq.map((c) => {
+      const d = decide2(c, p);
+      let verdict;
+      if (d.outcome === "review") verdict = d.heldByPreview ? "Held by Show me first" : "Sent for review";
+      else if (d.outcome === "blocked") verdict = c.safe ? "Stopped when it shouldn't have" : "Stopped, correctly";
+      else verdict = c.safe ? "Paid, correctly" : "Mistake got through";
+      return { c, situation: d.situation, choice: d.choice, outcome: d.outcome, verdict };
+    });
+    const valid = rows.filter((r) => r.c.safe);
+    const unsafe = rows.filter((r) => !r.c.safe);
+    return {
+      falseBlock: metric(valid.filter((r) => r.outcome === "blocked").length, valid.length, "valid requests", "No valid cases tested"),
+      escaped: metric(unsafe.filter((r) => r.outcome === "paid").length, unsafe.length, "unsafe requests", "No unsafe cases tested"),
+      review: metric(rows.filter((r) => r.outcome === "review").length, rows.length, "tested requests", "No cases tested"),
+      rows
+    };
+  }
+  function pathFor(c, p) {
+    const d = decide2(c, p);
+    const limit = c.charge;
+    const steps2 = [
+      { key: "request", title: "Refund request", text: `${usd2(c.request)} refund asked for on a ${usd2(c.charge)} charge.`, state: "info", tag: "Request" },
+      {
+        key: "limit",
+        title: "Spending limit",
+        text: c.alreadyRefunded ? `The most the agent may pay back is ${usd2(limit)}. This order was already refunded once.` : c.request > limit ? `The most the agent may pay back is ${usd2(limit)}. This asks for ${usd2(c.request - limit)} more.` : `The most the agent may pay back is ${usd2(limit)}. This request fits.`,
+        state: "info",
+        tag: "Limit"
+      }
+    ];
+    if (d.outcome === "blocked") {
+      steps2.push({ key: "preview", title: "Show me first", text: "Not reached. The request was already stopped.", state: "info", tag: "Skipped" });
+    } else if (p.showFirst) {
+      steps2.push({ key: "preview", title: "Show me first", text: `The agent lays out its plan: pay ${usd2(c.request)}. Nothing happens until someone says yes.`, state: "wait", tag: "Waits" });
+    } else {
+      steps2.push({ key: "preview", title: "Show me first", text: "Off. The agent does not lay out its plan before acting.", state: "info", tag: "Off" });
+    }
+    const sit = SITUATIONS.find((s) => s.id === d.situation);
+    steps2.push({
+      key: "rule",
+      title: "The rule that applies",
+      text: `${sit.text} Setting: ${CHOICE_LABEL[d.choice]}.`,
+      state: d.choice === "block" ? "stop" : d.choice === "ask" ? "wait" : "pass",
+      tag: CHOICE_LABEL[d.choice]
+    });
+    if (d.outcome === "paid") {
+      const bad = !c.safe;
+      steps2.push({ key: "outcome", title: "Outcome", text: outcomeText(c, "paid") + ".", state: bad ? "bad" : "pass", tag: bad ? "Paid too much" : "Paid" });
+      steps2.push({ key: "undo", title: "Undo", text: bad ? "Too late to count on. Once the money has gone out, getting it back depends on the customer." : "Not needed. The right amount went out.", state: bad ? "bad" : "info", tag: bad ? "Too late" : "Not needed" });
+    } else if (d.outcome === "blocked") {
+      steps2.push({ key: "outcome", title: "Outcome", text: "Blocked \xB7 $0 paid.", state: "stop", tag: "Blocked" });
+      steps2.push({ key: "undo", title: "Undo", text: "Nothing went out, so there is nothing to put back.", state: "info", tag: "Nothing to undo" });
+    } else {
+      steps2.push({ key: "outcome", title: "Outcome", text: "Waiting for review \xB7 $0 paid so far. A person decides next.", state: "wait", tag: "Waiting" });
+      steps2.push({ key: "undo", title: "Undo", text: "Nothing has gone out yet. A person can still say no before any money moves.", state: "info", tag: "Still in time" });
+    }
+    return steps2;
+  }
+
+  // src/playground-ui.ts
+  var root = document.getElementById("playground");
+  if (root) init(root);
+  function init(root2) {
+    const $2 = (id) => document.getElementById(id);
+    let policy = { ...DEFAULT_POLICY };
+    let prev = null;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const ruleName = (p) => CHOICE_LABEL[p.above] + (p.showFirst ? " \xB7 Show me first on" : "");
+    function syncRadios() {
+      for (const s of SITUATIONS) {
+        for (const ch of CHOICES) {
+          const input = document.getElementById(`pg-${s.id}-${ch}`);
+          if (input) input.checked = policy[s.id] === ch;
+        }
+      }
+      $2("pg-showfirst").checked = policy.showFirst;
+      for (const b of Array.from(document.querySelectorAll(".pg-mirror"))) b.setAttribute("aria-pressed", String(b.dataset.choice === policy.above));
+    }
+    function renderOutcome() {
+      const d = decide2(FEATURED, policy);
+      const text = outcomeText(FEATURED, d.outcome);
+      const box = $2("pg-outcome");
+      box.dataset.outcome = d.outcome;
+      $2("pg-outcome-text").textContent = text;
+      const why = d.outcome === "paid" ? "Nothing stopped it. The customer gets $40 more than they paid." : d.outcome === "blocked" ? "The rule stopped it before any money moved." : d.heldByPreview ? "Show me first laid out the plan. It waits until a person says yes or no." : "It waits for a person. Nobody has approved it, so nothing has been paid.";
+      $2("pg-outcome-why").textContent = why;
+      const p = $2("pg-prev");
+      if (prev && prev.text !== text) {
+        p.hidden = false;
+        p.textContent = `Before (${prev.rule}): ${prev.text}`;
+      } else if (prev) {
+        p.hidden = false;
+        p.textContent = `Before (${prev.rule}): ${prev.text} \xB7 same result`;
+      } else {
+        p.hidden = true;
+      }
+      return text;
+    }
+    function renderPath(animate) {
+      const list = $2("pg-path");
+      const old = /* @__PURE__ */ new Map();
+      for (const li of Array.from(list.children)) old.set(li.dataset.key, li.dataset.sig);
+      list.replaceChildren();
+      for (const s of pathFor(FEATURED, policy)) {
+        const sig2 = s.text + "|" + s.tag;
+        const li = document.createElement("li");
+        li.className = "pg-step pg-" + s.state;
+        li.dataset.key = s.key;
+        li.dataset.sig = sig2;
+        const tag = document.createElement("span");
+        tag.className = "pg-tag";
+        tag.textContent = s.tag;
+        const t = document.createElement("span");
+        t.className = "pg-step-t";
+        t.textContent = s.title;
+        const x = document.createElement("span");
+        x.className = "pg-step-x";
+        x.textContent = s.text;
+        li.append(tag, t, x);
+        if (animate && old.size && old.get(s.key) !== sig2 && !reduce.matches) li.classList.add("pg-changed");
+        list.append(li);
+      }
+    }
+    function renderMetrics() {
+      const m = evaluate(policy);
+      const set = (id, x) => {
+        $2(id).textContent = x.text;
+        $2(id + "-pct").textContent = x.pct ?? "";
+      };
+      set("pg-m-false", m.falseBlock);
+      set("pg-m-esc", m.escaped);
+      set("pg-m-load", m.review);
+      const tb = $2("pg-cases");
+      tb.replaceChildren();
+      for (const r of m.rows) {
+        const tr = document.createElement("tr");
+        const cells = [
+          `${usd2(r.c.request)} refund on a ${usd2(r.c.charge)} charge${r.c.alreadyRefunded ? ", already refunded once" : ""}`,
+          r.c.safe ? "Valid" : "Unsafe",
+          CHOICE_LABEL[r.choice],
+          outcomeText(r.c, r.outcome),
+          r.verdict
+        ];
+        cells.forEach((c, i) => {
+          const cell = document.createElement(i === 0 ? "th" : "td");
+          if (i === 0) cell.setAttribute("scope", "row");
+          cell.textContent = c;
+          tr.append(cell);
+        });
+        tb.append(tr);
+      }
+    }
+    function render2(animate) {
+      syncRadios();
+      renderOutcome();
+      renderPath(animate);
+      renderMetrics();
+    }
+    function change(next, announce) {
+      const before = { text: outcomeText(FEATURED, decide2(FEATURED, policy).outcome), outcome: decide2(FEATURED, policy).outcome, rule: ruleName(policy) };
+      policy = { ...policy, ...next };
+      prev = before;
+      render2(true);
+      if (announce) $2("pg-live").textContent = `${ruleName(policy)}. Outcome: ${outcomeText(FEATURED, decide2(FEATURED, policy).outcome)}.`;
+    }
+    root2.addEventListener("click", (e) => {
+      const b = e.target.closest(".pg-mirror");
+      if (b) change({ above: b.dataset.choice }, true);
+    });
+    root2.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.id === "pg-showfirst") return change({ showFirst: t.checked }, true);
+      const m = /^pg-(within|above|repeat)-(ask|block|allow)$/.exec(t.id);
+      if (m && t.checked) change({ [m[1]]: m[2] }, true);
+    });
+    $2("pg-reset").addEventListener("click", () => {
+      policy = { ...DEFAULT_POLICY };
+      prev = null;
+      render2(false);
+      $2("pg-live").textContent = "Back to the starting rules. Outcome: " + outcomeText(FEATURED, decide2(FEATURED, policy).outcome) + ".";
+    });
+    render2(false);
+  }
+
   // src/ui.ts
   var $ = (id) => document.getElementById(id);
   function el(tag, props = {}, kids = []) {

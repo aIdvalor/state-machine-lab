@@ -482,3 +482,4 @@ $("seed-go").addEventListener("click", runSeed);
 $("seed-reset").addEventListener("click", () => { shown = current; clearSeed(); render(); });
 render();
 if (parseStory(location.hash)) applyHash();
+import "./playground-ui.ts";

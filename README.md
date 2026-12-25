@@ -8,7 +8,11 @@
 
 Refunds, chargebacks and retries, replayed against a naive and a guarded state machine.
 
-**[Try the live demo](https://aidvalor.github.io/state-machine-lab/)**
+**New: the refund-rules playground.** Giving an AI agent permission to issue refunds is like handing a new hire the company card. Most days it helps. On a bad day it pays a customer $100 back on a $60 pair of shoes, and the money is gone before anyone notices. The playground puts you in charge of the rules: for a refund above the spending limit, should the agent ask a person, not be allowed, or go ahead? Pick a rule and watch what happens to that one refund, and what the rule costs across six simulated requests. Letting it go ahead is fast and lets mistakes through. Not allowing it stops the mistakes, but a stricter rule can also stop a good refund. Asking a person catches the mistakes, and someone has to step in. There is no free rule, only a trade-off you choose on purpose.
+
+**[Try the live demo](https://aidvalor.github.io/state-machine-lab/)** · **[Set the refund rules](https://aidvalor.github.io/state-machine-lab/#playground)**
+
+![Screen recording of the refund-rules playground. It starts with the rule "Let it go ahead": a $100 refund on a $60 charge shows "Would pay $100, $40 too much", and 2 of 3 unsafe requests get through. Switching to "Don't allow" shows "Blocked, $0 paid", and 0 of 3 unsafe requests get through. Switching to "Ask a person" shows "Waiting for review, $0 paid so far", 0 of 3 unsafe requests get through, and 2 of 6 requests wait for a person.](assets/playground-demo.gif)
 
 ![Screen recording of the lab on the partial capture story. One timeline steps the naive and guarded machines together and marks step 4 as the divergence, where the refund cap blocks a $100 refund because only $60 was captured. Each record shows its state before and after, plus Allowed, Blocked, or Held. Turning off the refund cap adds a labeled fork beside the original, so the guarded result stays visible while the fork pays out $40 too much.](assets/demo-replay.gif)
 
@@ -22,6 +26,7 @@ A refund flow is only correct if it stays correct when messages arrive twice, la
 ![The lab page, replaying a custom failure story side by side](docs/screenshot.png)
 2. **Break a guard.** Turn one protection off. The original, with all guards on, stays put, and a labeled fork shows what fails without that guard, and by how much.
 3. **Build your own failure story.** Pick 3 to 6 things that go wrong. You get your own result and a link you can share. The link holds only your list of steps.
+4. **Set the refund rules.** Below the lab, an AI agent asks for a $100 refund on a $60 charge. Choose whether it should ask a person, not be allowed, or go ahead, and compare what each rule costs.
 
 ## How it works
 - Every refund carries an idempotency key, so a retry can't pay twice.
