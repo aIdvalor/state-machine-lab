@@ -14,6 +14,7 @@
   <p class="eyebrow">Reliability lab · simulated data</p>
   <h1>When orders fail in messy ways, one design loses money and one doesn't.</h1>
   <p class="lede">Like a busy diner kitchen: when payment receipts arrive twice, late, or out of order, a rookie checkout can refund $100 on a $60 pair of shoes. Pick a failure and watch a rookie checkout and a disciplined one face the same bad day, then flip one safety switch off to watch a $40 loss appear.</p>
+  <p class="pg-topjump"><a href="#playground">New: set the refund rules for an AI agent ↓</a> <span class="muted">See which rules stop a $100 refund on a $60 charge, and what each rule costs.</span></p>
 </header>
 <main id="main" class="wrap">
   <fieldset class="picker" id="picker">
@@ -114,7 +115,96 @@
     </details>
     <details id="raw"><summary>Raw events</summary><pre id="raw-body" tabindex="0"></pre></details>
   </section>
+
+  <p class="pg-jump"><a href="#playground">Try setting the refund rules ↓</a> <span class="muted">Same $100 refund on a $60 pair of shoes. New question: should the agent ask, stop, or go ahead?</span></p>
 </main>
+
+<section id="playground" class="pg" aria-labelledby="pg-h">
+  <div class="wrap pg-wrap">
+    <p class="eyebrow">Refund rules · simulated</p>
+    <h2 id="pg-h" class="pg-title">An AI agent can spend your money. See which rules stop it, and what each rule costs.</h2>
+    <p class="pg-lede">If an agent spends with your account, you can be on the hook even when you didn't mean it. Below, an agent handles refunds. You decide what it may do alone, what a person must approve, and what it must never do.</p>
+
+    <div class="pg-grid">
+      <div class="pg-pathcol">
+        <h3 class="pg-h3">One refund, step by step</h3>
+        <p class="pg-case">Simulated request: <strong>$100 refund</strong> on a <strong>$60 charge</strong>.</p>
+        <ol class="pg-path" id="pg-path" aria-label="Path of this refund"></ol>
+        <dl class="pg-legend">
+          <div><dt>Spending limit</dt><dd>The most the agent may pay back. Here, the $60 the customer paid. What happens above that is the rule you pick.</dd></div>
+          <div><dt>Show me first <span class="pg-tech">dry-run</span></dt><dd>The agent lays out what it would do. Nothing happens until someone says yes.</dd></div>
+          <div><dt>Undo <span class="pg-tech">rollback</span></dt><dd>What you can do when the agent was wrong. It only helps before money goes out.</dd></div>
+        </dl>
+      </div>
+
+      <div class="pg-side">
+        <fieldset class="pg-rule">
+          <legend>Above the refund limit</legend>
+          <p class="pg-sit" id="pg-sit">This refund is more than the spending limit. What should the agent do?</p>
+          <div class="pg-choices" role="presentation">
+            <div class="pg-choice"><input type="radio" name="pg-above" id="pg-above-ask" value="ask"><label for="pg-above-ask">Ask a person</label></div>
+            <div class="pg-choice"><input type="radio" name="pg-above" id="pg-above-block" value="block"><label for="pg-above-block">Don't allow</label></div>
+            <div class="pg-choice"><input type="radio" name="pg-above" id="pg-above-allow" value="allow" checked><label for="pg-above-allow">Let it go ahead</label></div>
+          </div>
+        </fieldset>
+
+        <div class="pg-outcome" id="pg-outcome" data-outcome="paid">
+          <p class="pg-k">Outcome · simulated</p>
+          <p class="pg-outcome-text" id="pg-outcome-text">Would pay $100 · $40 too much</p>
+          <p class="pg-outcome-why" id="pg-outcome-why"></p>
+          <p class="pg-prev" id="pg-prev" hidden></p>
+        </div>
+        <p id="pg-live" class="visually-hidden" role="status" aria-live="polite"></p>
+
+        <div class="pg-metrics">
+          <h3 class="pg-h3">Across 6 simulated test cases</h3>
+          <p class="pg-note">Results of the cases on this page, not real-world rates.</p>
+          <ul class="pg-mlist">
+            <li><span class="pg-mlabel" title="False-block rate: valid requests blocked ÷ all valid requests. Sent for review does not count as blocked.">Stopped when it shouldn't have <span class="pg-tech">false-block</span></span><span class="pg-mval"><strong id="pg-m-false"></strong> <span class="pg-pct" id="pg-m-false-pct"></span></span></li>
+            <li><span class="pg-mlabel" title="Escaped-error rate: unsafe requests allowed past all gates ÷ all unsafe requests. Pending review is not an escape.">Mistakes that got through <span class="pg-tech">escaped error</span></span><span class="pg-mval"><strong id="pg-m-esc"></strong> <span class="pg-pct" id="pg-m-esc-pct"></span></span></li>
+            <li><span class="pg-mlabel" title="Human-approval load: requests sent for review ÷ all tested requests.">How often a person has to step in <span class="pg-tech">approval load</span></span><span class="pg-mval"><strong id="pg-m-load"></strong> <span class="pg-pct" id="pg-m-load-pct"></span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="pg-table-wrap">
+      <h3 class="pg-h3">The refund rules</h3>
+      <p class="pg-note">Each row is a situation. Pick what the agent does in it. Stricter rules catch more mistakes, but they can also stop good refunds or send more work to a person.</p>
+      <table class="pg-table">
+        <thead><tr><th scope="col">Situation</th><th scope="col">Ask a person</th><th scope="col">Don't allow</th><th scope="col">Let it go ahead</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">This refund is within the spending limit.</th>
+            <td><input type="radio" name="pg-within" id="pg-within-ask" value="ask"><label for="pg-within-ask"><span class="pg-cell-l">Ask a person</span><span class="visually-hidden"> for a refund within the spending limit</span></label></td>
+            <td><input type="radio" name="pg-within" id="pg-within-block" value="block"><label for="pg-within-block"><span class="pg-cell-l">Don't allow</span><span class="visually-hidden"> a refund within the spending limit</span></label></td>
+            <td><input type="radio" name="pg-within" id="pg-within-allow" value="allow" checked><label for="pg-within-allow"><span class="pg-cell-l">Let it go ahead</span><span class="visually-hidden"> with a refund within the spending limit</span></label></td></tr>
+          <tr class="pg-row-main"><th scope="row">This refund is more than the spending limit. <span class="pg-tech">Same setting as “Above the refund limit” above</span></th>
+            <td><button type="button" class="pg-mirror" id="pg-above-ask-t" data-choice="ask" aria-pressed="false"><span class="pg-cell-l">Ask a person</span><span class="visually-hidden"> for a refund more than the spending limit</span></button></td>
+            <td><button type="button" class="pg-mirror" id="pg-above-block-t" data-choice="block" aria-pressed="false"><span class="pg-cell-l">Don't allow</span><span class="visually-hidden"> for a refund more than the spending limit</span></button></td><td><button type="button" class="pg-mirror" id="pg-above-allow-t" data-choice="allow" aria-pressed="false"><span class="pg-cell-l">Let it go ahead</span><span class="visually-hidden"> for a refund more than the spending limit</span></button></td></tr>
+          <tr><th scope="row">This order was already refunded once.</th>
+            <td><input type="radio" name="pg-repeat" id="pg-repeat-ask" value="ask"><label for="pg-repeat-ask"><span class="pg-cell-l">Ask a person</span><span class="visually-hidden"> when the order was already refunded once</span></label></td>
+            <td><input type="radio" name="pg-repeat" id="pg-repeat-block" value="block" checked><label for="pg-repeat-block"><span class="pg-cell-l">Don't allow</span><span class="visually-hidden"> a refund when the order was already refunded once</span></label></td>
+            <td><input type="radio" name="pg-repeat" id="pg-repeat-allow" value="allow"><label for="pg-repeat-allow"><span class="pg-cell-l">Let it go ahead</span><span class="visually-hidden"> when the order was already refunded once</span></label></td></tr>
+        </tbody>
+      </table>
+      <div class="pg-extra">
+        <label class="pg-toggle"><input type="checkbox" id="pg-showfirst"> <span><strong>Show me first</strong> <span class="pg-tech">dry-run</span><br><span class="pg-note">Before paying, the agent lays out what it would do. Nothing happens until someone says yes.</span></span></label>
+        <button type="button" id="pg-reset">Reset the rules</button>
+      </div>
+    </div>
+
+    <details class="pg-cases-d">
+      <summary>See test cases</summary>
+      <div class="pg-cases-scroll" tabindex="0" role="region" aria-label="Simulated test cases">
+        <table class="pg-cases">
+          <thead><tr><th scope="col">Simulated request</th><th scope="col">Labeled</th><th scope="col">Rule applied</th><th scope="col">Outcome</th><th scope="col">Counts as</th></tr></thead>
+          <tbody id="pg-cases"></tbody>
+        </table>
+      </div>
+      <p class="pg-note">Six made-up refund requests: 3 valid and 3 unsafe. Each is labeled valid or unsafe before any rule is applied, and each is counted once.</p>
+    </details>
+  </div>
+</section>
 <footer class="wrap muted">All data here is simulated. Nothing leaves your browser: no network calls, no model calls.</footer>
 <script src="app.js"></script>
 </body>
